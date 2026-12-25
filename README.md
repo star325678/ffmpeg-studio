@@ -1,6 +1,6 @@
 # FFmpeg Studio
 
-**本地原生 FFmpeg 可视化工作台** · Windows 10/11 x64 · v1.1.0
+**本地原生 FFmpeg 可视化工作台** · Windows 10/11 x64 · v1.2.0
 
 把视频、音频和图片拖进浏览器，就能完成格式转换、剪辑、裁剪、变速、调色、加水印、GIF 制作和媒体信息检查。所有处理都由本机 FFmpeg 9.1 完成，文件不会上传到任何服务器。
 
@@ -16,6 +16,10 @@
 | --- | --- |
 | ![任务队列](docs/preview-jobs.png) | ![移动端](docs/preview-mobile.png) |
 
+| 引擎热更新（1.2.0） | 剪辑输出大小预估（1.2.0） |
+| --- | --- |
+| ![引擎热更新](docs/preview-engine.png) | ![剪辑输出大小预估](docs/preview-edit.png) |
+
 > 截图中的素材、任务和文件名均为合成测试数据；首次启动是空白工作区。
 
 ---
@@ -26,19 +30,19 @@
 
 | 文件 | 说明 |
 | --- | --- |
-| `FFmpegStudio-1.1.0-win64.zip` | 完整目录版，含 Node.js 与 FFmpeg，解压即用 |
-| `FFmpegStudio-1.1.0-win64.zip.sha256` | 目录版 ZIP 的 SHA-256 校验值 |
-| `FFmpegStudio-Portable-1.1.0.exe` | 单文件便携版，双击启动，首次运行自动解压 |
-| `FFmpegStudio-Portable-1.1.0.exe.sha256` | 单文件 EXE 的 SHA-256 校验值 |
+| `FFmpegStudio-1.2.0-win64.zip` | 完整目录版，含 Node.js 与 FFmpeg，解压即用 |
+| `FFmpegStudio-1.2.0-win64.zip.sha256` | 目录版 ZIP 的 SHA-256 校验值 |
+| `FFmpegStudio-Portable-1.2.0.exe` | 单文件便携版，双击启动，首次运行自动解压 |
+| `FFmpegStudio-Portable-1.2.0.exe.sha256` | 单文件 EXE 的 SHA-256 校验值 |
 | `ffmpeg-9.1-source.tar.gz` | 从 git tag `n9.1` 生成的 FFmpeg 源码快照（GPLv3 合规） |
 
 校验下载：
 
 ```powershell
-Get-FileHash .\FFmpegStudio-1.1.0-win64.zip -Algorithm SHA256
+Get-FileHash .\FFmpegStudio-1.2.0-win64.zip -Algorithm SHA256
 ```
 
-应得到与 Release 中 `FFmpegStudio-1.1.0-win64.zip.sha256` 文件一致的 SHA-256。
+应得到与 Release 中 `FFmpegStudio-1.2.0-win64.zip.sha256` 文件一致的 SHA-256。
 
 然后：
 
@@ -51,10 +55,10 @@ Get-FileHash .\FFmpegStudio-1.1.0-win64.zip -Algorithm SHA256
 
 ### 单文件版（可选）
 
-不想解压目录时，下载 **`FFmpegStudio-Portable-1.1.0.exe`**，双击即可：
+不想解压目录时，下载 **`FFmpegStudio-Portable-1.2.0.exe`**，双击即可：
 
 1. 首次启动会显示“正在解压内置组件”，约 5–10 秒。
-2. 程序解压到 `%LOCALAPPDATA%\FFmpegStudio\app-1.1.0`，数据保存在 `%LOCALAPPDATA%\FFmpegStudio\data`。
+2. 程序解压到 `%LOCALAPPDATA%\FFmpegStudio\app-1.2.0`，数据保存在 `%LOCALAPPDATA%\FFmpegStudio\data`。
 3. 启动后浏览器自动打开，右下角出现托盘图标。
 4. 关闭浏览器不会退出程序；请右键托盘图标选择“退出 FFmpeg Studio”。
 
@@ -86,6 +90,7 @@ Get-FileHash .\FFmpegStudio-1.1.0-win64.zip -Algorithm SHA256
 - NVIDIA NVENC / Intel Quick Sync / AMD AMF 编译支持检测
 - 批量勾选、逐个排队；每个任务独立进度、速度、ETA、日志
 - 输出文件名可自定义；重名自动递增，不覆盖已有文件
+- 剪辑时实时估算输出文件大小，随 CRF、速度、裁剪、缩放和音频设置更新；数值为估算值，实际以导出为准
 
 ### 剪辑工坊
 - 精确起点/终点区间，实时显示输出片段时长
@@ -95,6 +100,7 @@ Get-FileHash .\FFmpegStudio-1.1.0-win64.zip -Algorithm SHA256
 - 音量、淡入淡出
 - 中文文字水印（位置、字号、透明度）
 - 视频、音频、GIF、单帧图片多种导出目标
+- 参数变化时即时更新预计输出大小（例如提高 CRF 会看到文件明显变小）
 
 ### 媒体信息
 - 由 ffprobe 读取完整容器与所有流
@@ -113,6 +119,7 @@ Get-FileHash .\FFmpegStudio-1.1.0-win64.zip -Algorithm SHA256
 - 一键运行 H.264 + AAC 自检，验证编码链路
 - 磁盘剩余空间、Node 版本、并发数和运行时长
 - 打开输出目录、访问官方文档和许可信息
+- FFmpeg 引擎热更新：检查 gyan.dev 上游最新 essentials 构建，或导入本地 ZIP；版本、编码器和 H.264 + AAC 自检通过后无需重启切换，旧版本可回退
 
 ---
 
@@ -181,10 +188,10 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 输出：
 
 ```text
-dist\FFmpegStudio-1.1.0-win64.zip
-dist\FFmpegStudio-1.1.0-win64.zip.sha256
-dist\FFmpegStudio-Portable-1.1.0.exe
-dist\FFmpegStudio-Portable-1.1.0.exe.sha256
+dist\FFmpegStudio-1.2.0-win64.zip
+dist\FFmpegStudio-1.2.0-win64.zip.sha256
+dist\FFmpegStudio-Portable-1.2.0.exe
+dist\FFmpegStudio-Portable-1.2.0.exe.sha256
 ```
 
 构建单文件版：
@@ -284,12 +291,13 @@ ffmpeg-studio/
 
 ## 测试与验证
 
-1.1.0 在 Windows 11 x64 上完成：
+1.2.0 预览构建在 Windows 11 x64 上验证：
 
-- API：上传演示 MP4 / MP3 / 无声 MP4；批量转 MP3 时返回 `skipped` 并明确标记无音轨素材；MP3、720p WebM 转换完成；1.5× 变速 + 文字水印剪辑导出完成并经 ffprobe 复核时长。
-- 浏览器：默认浅色、深色切换持久化；弹窗焦点圈定与焦点归还；任务行支持键盘 Enter 打开；在 390 px 宽的六条主路由上无横向溢出，1280×800 桌面截图通过检查。
-- 发布包：ZIP 在全新目录解压后用内置 Node 启动，`smoke-test.ps1` 的 health、首页、自检全部通过，并上传演示 MP4 转为 WebM。
-- 便携版：清空版本缓存后首次启动约 7 秒，第二次约 0.32 秒复用实例；应用 1.1.0、FFmpeg 9.1，自检通过。
+- 输出大小预估：7 组剪辑/转换配置逐一与真实导出对比，预估值约为实际的 0.95–1.22 倍；界面随 CRF、速度、裁剪、缩放和音频设置即时更新，并明确标注为估算。
+- 引擎热更新：检查更新能读取 gyan.dev 最新构建；本地 ZIP 安装约 4 秒完成、同一进程内切换并通过自检，旧版本可回退，重启后保持；在线更新全流程用本地 mock feed 验证，真实上游约 119 MB 下载因测试网络限速（约 23 KB/s）未在合理时间内完成。
+- 浏览器：390×844 和 1280×800 下六条主路由均无横向溢出；修复了系统页长路径在窄屏撑宽的问题；点击检查更新可显示真实上游新构建。
+- 目录 ZIP：干净解压后 smoke-test 通过（1.2.0 / FFmpeg 9.1，自检 234 ms）；包内估算 API 与本地引擎热更新通过。
+- 单文件 EXE：已构建并通过版本资源检查（1.2.0.0）和 sha256 校验；本轮未重复执行首次启动/二次复用（测试机仍在运行共用数据目录的 1.0.1/1.1.0 便携版）。首次运行 1.2.0 前建议退出旧便携版。
 
 完整环境、数据和已知边界见 [docs/TESTING.md](docs/TESTING.md)。
 
@@ -308,16 +316,16 @@ ffmpeg-studio/
 
 Release 中同时提供 `ffmpeg-9.1-source.tar.gz`，作为 GPLv3 对应源码；其内容取自 FFmpeg 官方 git tag `n9.1`。FFmpeg 二进制未修改，仅通过命令行调用；应用代码没有链接 FFmpeg 库。
 
-### 更新 FFmpeg
+### 更新 FFmpeg（热更新）
 
-下载更新版本的 Windows x64 essentials/full 构建，替换：
+在“引擎与设置 → FFmpeg 引擎热更新”里有两种方式：
 
-```text
-ffmpeg/bin/ffmpeg.exe
-ffmpeg/bin/ffprobe.exe
-```
+- **在线更新**：点击“检查更新”，查询 gyan.dev 在 GitHub 发布的最新 essentials 构建，再点“下载并热更新”。上游提供的是每日 git 构建，可能比随应用附带的稳定版更新，也更前沿。
+- **导入本地 ZIP**：适合网络慢或离线环境。ZIP 里要有 `bin/ffmpeg.exe` 和 `bin/ffprobe.exe`（或放在压缩包根目录）。
 
-保留新的 `ffmpeg/LICENSE` 和 `ffmpeg/README.txt`，并同步更新 `BUILD_INFO.txt`。软件启动时会自动重新读取版本、编码器和滤镜列表；替换后请在“引擎与设置”里运行一次自检。
+候选引擎会先检查版本和编码器，并运行一次 H.264 + AAC 自检；只有全部通过才会切换。整个过程不重启应用：正在运行的任务继续用旧引擎，之后新建的任务使用新引擎。旧版本保存在 `data/engine/versions/`，在版本列表里点“回退到此版本”即可切回，也可以随时恢复内置 9.1。
+
+更新包只解出两个可执行文件，压缩包里的其他文件不会被执行。请只导入可信来源的 FFmpeg 构建。热更新后的引擎由 `%LOCALAPPDATA%\FFmpegStudio\data\engine\`（单文件版）或目录内 `data/engine/` 管理。仍可手动替换 `ffmpeg/bin/` 下的文件，但那样不会进入热更新版本列表；要回退热更新引擎，请在页面上选择内置版本。
 
 ---
 
@@ -370,4 +378,4 @@ ffmpeg/bin/ffprobe.exe
 
 FFmpeg Studio is a local-first, native FFmpeg GUI for Windows x64. It runs a zero-dependency Node.js server on `127.0.0.1` and opens a browser UI; media never leaves the machine.
 
-Download the release ZIP, extract it, and run `Start.bat`. Or use the single-file `FFmpegStudio-Portable-1.1.0.exe`. No Node.js, FFmpeg, or browser extension installation is required. See [README.en.md](README.en.md) for the English guide, or [Releases](../../releases/latest) for the latest build.
+Download the release ZIP, extract it, and run `Start.bat`. Or use the single-file `FFmpegStudio-Portable-1.2.0.exe`. No Node.js, FFmpeg, or browser extension installation is required. See [README.en.md](README.en.md) for the English guide, or [Releases](../../releases/latest) for the latest build.

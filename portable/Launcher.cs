@@ -15,20 +15,20 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("FFmpeg Studio")]
 [assembly: AssemblyCompany("FFmpeg Studio contributors")]
 [assembly: AssemblyCopyright("MIT licensed. FFmpeg is GPLv3; Node.js is MIT.")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
-[assembly: AssemblyInformationalVersion("1.1.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyInformationalVersion("1.2.0")]
 
 namespace FFmpegStudio.Portable
 {
     internal static class Program
     {
         internal const string AppName = "FFmpeg Studio";
-        internal const string AppVersion = "1.1.0";
+        internal const string AppVersion = "1.2.0";
         internal const string PayloadResource = "FFmpegStudio.Payload.zip";
         internal const string IconResource = "FFmpegStudio.App.ico";
 
-        private const string MutexName = "Local\\FFmpegStudioPortable_1_1_0";
+        private const string MutexName = "Local\\FFmpegStudioPortable_1_2_0";
 
         [STAThread]
         private static void Main()

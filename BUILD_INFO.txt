@@ -1,9 +1,9 @@
-FFmpeg Studio v1.1.0 — build and verification information
+FFmpeg Studio v1.2.0 — build and verification information
 ==========================================================
 
-Build date: 2026-12-25
+Build date: 2026-12-26
 Platform: Windows x64
-Application version: 1.1.0
+Application version: 1.2.0
 
 Runtime:
   Node.js v24.19.0 win-x64
@@ -29,17 +29,21 @@ Corresponding source:
     ffmpeg-9.1-source.tar.gz
     SHA-256: 0AC7C9B9806B58EDA00A528DCBA316A2F33D291D949438900EFA811D04B051BD
 
-Verification performed on 2026-11-25:
-  - /api/health reports FFmpeg 9.1
-  - /api/selftest: H.264 + AAC encode and ffprobe parse
-  - MP4, M4A and WEBP conversion with ffprobe validation
-  - 22 API integration checks (baseline suite, FFmpeg 9.0.2)
-  - Browser E2E: upload, convert, edit, inspect, jobs, system, mobile
-  - Path traversal and unsupported upload rejection tests
-  - Release ZIP extracted into a clean directory and started with bundled runtime
-  - Portable EXE first run: payload extraction + server health + self-test
-  - Portable EXE second launch: single-instance reuse (about 0.3 s)
-  - Portable conversion: MP4 upload -> WebM output completed
+Verification performed on 2026-12-26 (v1.2.0):
+  - Output size estimate compared with 7 real exports (ratio 0.95-1.22)
+  - Browser estimate updates when CRF changes (1.3 MB -> 567.7 KB)
+  - Local ZIP hot update: 4.1 s, same server process, selftest passed
+  - Rollback / re-activate installed engine; active.json persists across restart
+  - Upstream release check reaches GyanD/codexffmpeg (2026-12-24 build)
+  - Full online-update route passed against a local mock release feed; the real
+    119 MB download was not completed because this test network throttled it
+  - 390x844 and 1280x800: six routes, no horizontal overflow
+  - Release ZIP extracted cleanly; smoke-test PASS, selftest 234 ms
+  - Portable EXE built with assembly version 1.2.0.0 and matching sha256;
+    first-run/reuse was not re-executed while old 1.0.1/1.1.0 portable
+    instances were still using %LOCALAPPDATA%\FFmpegStudio\data. Close old
+    portable instances before starting 1.2.0. The 1.1.0 package passed the
+    same launcher flow (first extraction, health check, second-run reuse).
 
 License:
   Application code: MIT (see LICENSE)

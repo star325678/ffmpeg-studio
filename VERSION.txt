@@ -1,5 +1,5 @@
-FFmpeg Studio v1.1.0
+FFmpeg Studio v1.2.0
 Windows x64 portable build
-Built 2026-12-25
+Built 2026-12-26
 FFmpeg 9.1-essentials_build (2026-11-20)
 Node.js 24.19.0

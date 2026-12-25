@@ -1,6 +1,6 @@
 # FFmpeg Studio
 
-**A local-first, native FFmpeg GUI for Windows x64 · v1.1.0**
+**A local-first, native FFmpeg GUI for Windows x64 · v1.2.0**
 
 Drop video, audio, and image files into a browser window to convert, trim, crop, change speed, adjust color, add a text watermark, make GIFs, and inspect media metadata. Everything runs on the local machine with native FFmpeg 9.1. Files never leave the device.
 
@@ -8,22 +8,24 @@ Drop video, audio, and image files into a browser window to convert, trim, crop,
 
 ![FFmpeg Studio dashboard](docs/preview-dashboard.png)
 
+![FFmpeg engine hot-update](docs/preview-engine.png)
+
 ## Download
 
 Get the latest build from [Releases](../../releases/latest):
 
 | File | Description |
 | --- | --- |
-| `FFmpegStudio-1.1.0-win64.zip` | Complete portable directory build with Node.js and FFmpeg |
-| `FFmpegStudio-1.1.0-win64.zip.sha256` | Directory ZIP checksum |
-| `FFmpegStudio-Portable-1.1.0.exe` | Single-file portable launcher; extracts on first run |
-| `FFmpegStudio-Portable-1.1.0.exe.sha256` | Portable EXE checksum |
+| `FFmpegStudio-1.2.0-win64.zip` | Complete portable directory build with Node.js and FFmpeg |
+| `FFmpegStudio-1.2.0-win64.zip.sha256` | Directory ZIP checksum |
+| `FFmpegStudio-Portable-1.2.0.exe` | Single-file portable launcher; extracts on first run |
+| `FFmpegStudio-Portable-1.2.0.exe.sha256` | Portable EXE checksum |
 | `ffmpeg-9.1-source.tar.gz` | FFmpeg source snapshot from git tag `n9.1` (GPLv3 compliance) |
 
 Verify before running:
 
 ```powershell
-Get-FileHash .\FFmpegStudio-1.1.0-win64.zip -Algorithm SHA256
+Get-FileHash .\FFmpegStudio-1.2.0-win64.zip -Algorithm SHA256
 ```
 
 Compare the result with the published `.sha256` file.
@@ -39,7 +41,7 @@ No Node.js, FFmpeg, or browser extension installation is required. No administra
 
 ### Single-file version (optional)
 
-Download **`FFmpegStudio-Portable-1.1.0.exe`** and double-click it. On first launch it extracts to `%LOCALAPPDATA%\FFmpegStudio\app-1.1.0`; data lives in `%LOCALAPPDATA%\FFmpegStudio\data`. A tray icon stays running after the browser closes; use its **Exit FFmpeg Studio** menu item to stop the server. The EXE is not code-signed, so SmartScreen may warn; verify the SHA-256 first.
+Download **`FFmpegStudio-Portable-1.2.0.exe`** and double-click it. On first launch it extracts to `%LOCALAPPDATA%\FFmpegStudio\app-1.2.0`; data lives in `%LOCALAPPDATA%\FFmpegStudio\data`. A tray icon stays running after the browser closes; use its **Exit FFmpeg Studio** menu item to stop the server. The EXE is not code-signed, so SmartScreen may warn; verify the SHA-256 first.
 
 ### Requirements
 
@@ -59,8 +61,10 @@ Download **`FFmpegStudio-Portable-1.1.0.exe`** and double-click it. On first lau
 - Batch queue with progress, speed, ETA, cancellation, logs, and output download
 - Trim, crop, scale, rotate, flip, color adjustments, denoise, sharpen, speed 0.25x–4x
 - Volume, fade in/out, and Chinese text watermarks
+- Live estimated output size while trimming or changing CRF, speed, crop, scale, and audio settings (an estimate; the export is authoritative)
 - ffprobe media inspection with raw JSON
 - Engine page with encoder/filter detection and a one-click H.264 + AAC self-test
+- FFmpeg engine hot-update: check the latest Gyan.dev essentials build or import a local ZIP; version/encoder checks and an H.264 + AAC smoke test must pass before switching, with no app restart and one-click rollback to an installed version
 
 ## Build from source
 

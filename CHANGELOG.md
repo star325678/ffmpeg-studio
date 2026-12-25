@@ -4,6 +4,33 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] - 2026-12-26
+
+### Added
+
+- Live estimated output file size in the editor and conversion preview. The
+  estimate updates with trim range, speed, CRF/bitrate, resolution, codec and
+  audio settings, and is labelled as an estimate rather than a guarantee.
+- FFmpeg engine hot-update from the System page. Users can check Gyan.dev's
+  latest essentials release and install it online, or import a local FFmpeg
+  ZIP. Candidate engines run version/encoder checks plus an H.264 + AAC
+  encode/ffprobe smoke test before switching.
+- Installed engine version list with one-click switch and rollback, including
+  returning to the bundled engine. Active pointer persists in
+  `data/engine/active.json`; old versions stay in `data/engine/versions/`.
+- Failed engine candidates leave the active engine untouched. Only
+  `ffmpeg.exe` and `ffprobe.exe` are extracted from an update ZIP; archive
+  contents other than those files are never executed or unpacked.
+
+### Changed
+
+- Engine state is now dynamic instead of resolved once at startup. The
+  running HTTP server swaps binary paths, version info, capabilities and encoders
+  in memory after a validated update; queued/next jobs use the new engine while
+  already-running tasks keep their existing process.
+- Online downloads use the GitHub release asset API and have response, idle,
+  size and total-time checks, with a local-ZIP fallback when the network fails.
+
 ## [1.1.0] - 2026-12-25
 
 ### Added

@@ -16,10 +16,11 @@ const path = require('path');
 const crypto = require('crypto');
 const os = require('os');
 const { spawn } = require('child_process');
+const { Readable } = require('stream');
 const { pipeline } = require('stream/promises');
 
 const APP_NAME = 'FFmpeg Studio';
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const ROOT = path.resolve(__dirname, '..');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const DATA_DIR = path.resolve(process.env.FFSTUDIO_DATA || path.join(ROOT, 'data'));
@@ -29,9 +30,31 @@ const THUMB_DIR = path.join(DATA_DIR, 'thumbs');
 const JOB_DIR = path.join(DATA_DIR, 'jobs');
 const MEDIA_DIR = path.join(DATA_DIR, 'media');
 const TEMP_DIR = path.join(DATA_DIR, 'temp');
-const FFMPEG_DIR = path.resolve(process.env.FFMPEG_DIR || path.join(ROOT, 'ffmpeg', 'bin'));
-const FFMPEG = process.env.FFMPEG_PATH ? path.resolve(process.env.FFMPEG_PATH) : path.join(FFMPEG_DIR, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
-const FFPROBE = process.env.FFPROBE_PATH ? path.resolve(process.env.FFPROBE_PATH) : path.join(FFMPEG_DIR, process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe');
+const ENGINE_STORE_DIR = path.join(DATA_DIR, 'engine');
+const ENGINE_VERSIONS_DIR = path.join(ENGINE_STORE_DIR, 'versions');
+const ENGINE_STAGING_DIR = path.join(ENGINE_STORE_DIR, 'staging');
+const ENGINE_POINTER = path.join(ENGINE_STORE_DIR, 'active.json');
+const BUNDLED_FFMPEG_DIR = path.resolve(process.env.FFMPEG_DIR || path.join(ROOT, 'ffmpeg', 'bin'));
+const BUNDLED_FFMPEG = process.env.FFMPEG_PATH ? path.resolve(process.env.FFMPEG_PATH) : path.join(BUNDLED_FFMPEG_DIR, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
+const BUNDLED_FFPROBE = process.env.FFPROBE_PATH ? path.resolve(process.env.FFPROBE_PATH) : path.join(BUNDLED_FFMPEG_DIR, process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe');
+const MAX_ENGINE_ZIP_BYTES = 600 * 1024 * 1024;
+let FFMPEG = BUNDLED_FFMPEG;
+let FFPROBE = BUNDLED_FFPROBE;
+let engineDir = BUNDLED_FFMPEG_DIR;
+let engineState = {
+  source: 'bundled',
+  id: 'bundled',
+  label: 'gyan.dev 9.1 essentials (GPLv3)',
+  version: '9.1',
+  releaseDate: '2026-11-20',
+  installedAt: null,
+  upstreamTag: '9.1',
+  assetName: '',
+  archiveSha256: ''
+};
+let engineBusy = '';
+let engineReleaseCache = null;
+const ENGINE_RELEASES_URL = process.env.FFSTUDIO_ENGINE_RELEASES_URL || 'https://api.github.com/repos/GyanD/codexffmpeg/releases?per_page=5';
 const MAX_UPLOAD_BYTES = Number(process.env.FFSTUDIO_MAX_UPLOAD || 20 * 1024 * 1024 * 1024);
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_JOBS = Math.max(1, Math.min(3, Number(process.env.FFSTUDIO_CONCURRENCY || 1)));
@@ -93,7 +116,7 @@ let ffprobeInfo = { available: false, version: '未检测到' };
 let shuttingDown = false;
 
 function ensureDirsSync() {
-  for (const dir of [DATA_DIR, UPLOAD_DIR, OUTPUT_DIR, THUMB_DIR, JOB_DIR, MEDIA_DIR, TEMP_DIR]) {
+  for (const dir of [DATA_DIR, UPLOAD_DIR, OUTPUT_DIR, THUMB_DIR, JOB_DIR, MEDIA_DIR, TEMP_DIR, ENGINE_STORE_DIR, ENGINE_VERSIONS_DIR, ENGINE_STAGING_DIR]) {
     fs.mkdirSync(dir, { recursive: true });
   }
 }
@@ -356,49 +379,53 @@ function publicJob(job) {
   };
 }
 
-async function initFFmpegInfo() {
+function emptyCapabilities() {
+  return { encoders: {}, hwaccels: [], hardware: { nvidia: false, intel: false, amd: false }, filters: {} };
+}
+
+async function readFfmpegInfo(bin) {
   try {
-    const version = await execCapture(FFMPEG, ['-hide_banner', '-version'], 20000);
+    const version = await execCapture(bin, ['-hide_banner', '-version'], 20000);
     const lines = version.stdout.trim().split(/\r?\n/);
-    ffmpegInfo = {
+    return {
       available: true,
       version: (lines[0] || '').replace(/^ffmpeg version\s*/i, '').replace(/\s+Copyright.*$/i, '') || 'unknown',
       line: lines[0] || '',
       configuration: (lines.find((l) => l.startsWith('configuration:')) || '').replace(/^configuration:\s*/, '')
     };
   } catch (error) {
-    ffmpegInfo = { available: false, version: '未检测到', line: '', configuration: '', error: error.message };
+    return { available: false, version: '未检测到', line: '', configuration: '', error: error.message };
   }
+}
+
+async function readFfprobeInfo(bin) {
   try {
-    const probe = await execCapture(FFPROBE, ['-hide_banner', '-version'], 20000);
-    ffprobeInfo = {
+    const probe = await execCapture(bin, ['-hide_banner', '-version'], 20000);
+    return {
       available: true,
       version: (probe.stdout.split(/\r?\n/)[0] || '').replace(/^ffprobe version\s*/i, '').replace(/\s+Copyright.*$/i, '')
     };
   } catch (error) {
-    ffprobeInfo = { available: false, version: '未检测到', error: error.message };
+    return { available: false, version: '未检测到', error: error.message };
   }
 }
 
-async function detectCapabilities() {
-  const result = { encoders: {}, hwaccels: [], hardware: { nvidia: false, intel: false, amd: false }, filters: {} };
-  if (!ffmpegInfo.available) {
-    capabilities = result;
-    return;
-  }
+async function readCapabilities(bin, info) {
+  const result = emptyCapabilities();
+  if (!info?.available) return result;
   try {
-    const enc = await execCapture(FFMPEG, ['-hide_banner', '-encoders'], 30000);
+    const enc = await execCapture(bin, ['-hide_banner', '-encoders'], 30000);
     for (const line of enc.stdout.split(/\r?\n/)) {
       const match = line.match(/^\s*([VAS])([A-Z.]{5})\s+(\S+)/);
       if (match && match[3] !== '=') result.encoders[match[3]] = true;
     }
   } catch {}
   try {
-    const hw = await execCapture(FFMPEG, ['-hide_banner', '-hwaccels'], 20000);
+    const hw = await execCapture(bin, ['-hide_banner', '-hwaccels'], 20000);
     result.hwaccels = hw.stdout.split(/\r?\n/).map((s) => s.trim()).filter((s) => s && !s.startsWith('Hardware acceleration'));
   } catch {}
   try {
-    const filters = await execCapture(FFMPEG, ['-hide_banner', '-filters'], 30000);
+    const filters = await execCapture(bin, ['-hide_banner', '-filters'], 30000);
     for (const line of filters.stdout.split(/\r?\n/)) {
       const match = line.match(/^\s*[A-Z.]{2,4}\s+([A-Za-z0-9_]+)\s/);
       if (match) result.filters[match[1]] = true;
@@ -407,7 +434,478 @@ async function detectCapabilities() {
   result.hardware.nvidia = Boolean(result.encoders.h264_nvenc || result.encoders.hevc_nvenc);
   result.hardware.intel = Boolean(result.encoders.h264_qsv || result.encoders.hevc_qsv);
   result.hardware.amd = Boolean(result.encoders.h264_amf || result.encoders.hevc_amf);
-  capabilities = result;
+  return result;
+}
+
+async function inspectEngine(ffmpegBin, ffprobeBin) {
+  const ffmpeg = await readFfmpegInfo(ffmpegBin);
+  const ffprobe = await readFfprobeInfo(ffprobeBin);
+  const caps = await readCapabilities(ffmpegBin, ffmpeg);
+  return { ffmpegInfo: ffmpeg, ffprobeInfo: ffprobe, capabilities: caps };
+}
+
+async function initFFmpegInfo() {
+  ffmpegInfo = await readFfmpegInfo(FFMPEG);
+  ffprobeInfo = await readFfprobeInfo(FFPROBE);
+}
+
+async function detectCapabilities() {
+  capabilities = await readCapabilities(FFMPEG, ffmpegInfo);
+}
+
+/* ============================ Engine hot-update ============================ */
+
+function bundledEngineState() {
+  return {
+    source: 'bundled',
+    id: 'bundled',
+    label: 'gyan.dev 9.1 essentials (GPLv3)',
+    version: '9.1',
+    releaseDate: '2026-11-20',
+    installedAt: null,
+    upstreamTag: '9.1',
+    upstreamName: '',
+    assetName: '',
+    archiveSha256: ''
+  };
+}
+
+function engineBinary(dir, tool) {
+  return path.join(dir, process.platform === 'win32' ? `${tool}.exe` : tool);
+}
+
+function safeEngineVersionId(id) {
+  return typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(id) ? id : null;
+}
+
+function engineVersionDir(id) {
+  const safe = safeEngineVersionId(id);
+  if (!safe) return null;
+  const dir = path.resolve(ENGINE_VERSIONS_DIR, safe);
+  return dir.startsWith(ENGINE_VERSIONS_DIR + path.sep) ? dir : null;
+}
+
+async function readEngineMeta(id) {
+  const dir = engineVersionDir(id);
+  if (!dir) return null;
+  try {
+    const meta = JSON.parse(await fsp.readFile(path.join(dir, 'meta.json'), 'utf8'));
+    if (!meta || typeof meta !== 'object') return null;
+    return { ...meta, id };
+  } catch {
+    return null;
+  }
+}
+
+async function loadActiveEngine() {
+  try {
+    const pointer = JSON.parse(await fsp.readFile(ENGINE_POINTER, 'utf8'));
+    if (pointer?.id && pointer.id !== 'bundled') {
+      const id = safeEngineVersionId(pointer.id);
+      const dir = id ? engineVersionDir(id) : null;
+      const meta = id ? await readEngineMeta(id) : null;
+      if (dir && meta && await exists(engineBinary(dir, 'ffmpeg')) && await exists(engineBinary(dir, 'ffprobe'))) {
+        engineDir = dir;
+        FFMPEG = engineBinary(dir, 'ffmpeg');
+        FFPROBE = engineBinary(dir, 'ffprobe');
+        engineState = { ...bundledEngineState(), ...meta, id, source: meta.source || 'managed' };
+        return true;
+      }
+      log(`热更新引擎 ${pointer.id} 不完整，回退到内置引擎`);
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT') log('读取热更新引擎指针失败，回退到内置引擎', error.message);
+  }
+  engineDir = BUNDLED_FFMPEG_DIR;
+  FFMPEG = BUNDLED_FFMPEG;
+  FFPROBE = BUNDLED_FFPROBE;
+  engineState = bundledEngineState();
+  return false;
+}
+
+async function listManagedEngines() {
+  const entries = await fsp.readdir(ENGINE_VERSIONS_DIR, { withFileTypes: true }).catch(() => []);
+  const list = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !safeEngineVersionId(entry.name)) continue;
+    const dir = engineVersionDir(entry.name);
+    const meta = await readEngineMeta(entry.name);
+    if (!dir || !meta || !(await exists(engineBinary(dir, 'ffmpeg'))) || !(await exists(engineBinary(dir, 'ffprobe')))) continue;
+    let size = 0;
+    try {
+      size = (await fsp.stat(engineBinary(dir, 'ffmpeg'))).size + (await fsp.stat(engineBinary(dir, 'ffprobe'))).size;
+    } catch {}
+    list.push({
+      id: entry.name,
+      source: meta.source || 'managed',
+      label: meta.label || entry.name,
+      version: meta.version || '',
+      installedAt: meta.installedAt || '',
+      upstreamTag: meta.upstreamTag || '',
+      archiveSha256: meta.archiveSha256 || '',
+      size,
+      active: engineState.source !== 'bundled' && engineState.id === entry.name
+    });
+  }
+  return list.sort((a, b) => String(b.installedAt).localeCompare(String(a.installedAt)));
+}
+
+async function getEnginePayload() {
+  return {
+    activeId: engineState.source === 'bundled' ? 'bundled' : engineState.id,
+    source: engineState.source,
+    label: engineState.label,
+    version: ffmpegInfo.version || engineState.version,
+    installedAt: engineState.installedAt || null,
+    upstreamTag: engineState.upstreamTag || '',
+    upstreamName: engineState.upstreamName || '',
+    assetName: engineState.assetName || '',
+    archiveSha256: engineState.archiveSha256 || '',
+    busy: engineBusy,
+    bundled: { id: 'bundled', label: 'gyan.dev 9.1 essentials (GPLv3)', version: '9.1' },
+    versions: await listManagedEngines()
+  };
+}
+
+async function sha256File(file) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const stream = fs.createReadStream(file);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('end', () => resolve(hash.digest('hex')));
+    stream.on('error', reject);
+  });
+}
+
+async function activateEngine(id) {
+  const targetId = id === 'bundled' ? 'bundled' : safeEngineVersionId(id);
+  if (!targetId) throw httpError(400, '无效的引擎版本');
+  if (engineBusy) throw httpError(409, '引擎正在更新，请稍候再试');
+  const activeId = engineState.source === 'bundled' ? 'bundled' : engineState.id;
+  if (targetId === activeId) return { changed: false };
+  engineBusy = 'activate';
+  try {
+    let nextBin;
+    let nextProbe;
+    let nextDir;
+    let nextState;
+    if (targetId === 'bundled') {
+      nextDir = BUNDLED_FFMPEG_DIR;
+      nextBin = BUNDLED_FFMPEG;
+      nextProbe = BUNDLED_FFPROBE;
+      nextState = bundledEngineState();
+    } else {
+      const meta = await readEngineMeta(targetId);
+      const dir = engineVersionDir(targetId);
+      if (!meta || !dir) throw httpError(404, '找不到该引擎版本');
+      nextDir = dir;
+      nextBin = engineBinary(dir, 'ffmpeg');
+      nextProbe = engineBinary(dir, 'ffprobe');
+      nextState = { ...bundledEngineState(), ...meta, id: targetId, source: meta.source || 'managed' };
+    }
+    if (!(await exists(nextBin)) || !(await exists(nextProbe))) throw httpError(422, '目标引擎文件不完整');
+    const inspected = await inspectEngine(nextBin, nextProbe);
+    if (!inspected.ffmpegInfo.available || !inspected.ffprobeInfo.available) throw httpError(422, '目标引擎无法启动或 ffprobe 不可用');
+    await saveJson(ENGINE_POINTER, { id: targetId, updatedAt: new Date().toISOString() });
+    FFMPEG = nextBin;
+    FFPROBE = nextProbe;
+    engineDir = nextDir;
+    ffmpegInfo = inspected.ffmpegInfo;
+    ffprobeInfo = inspected.ffprobeInfo;
+    capabilities = inspected.capabilities;
+    engineState = { ...nextState, version: inspected.ffmpegInfo.version };
+    engineReleaseCache = null;
+    log(`FFmpeg 引擎已切换：${engineState.label} (${inspected.ffmpegInfo.version})`);
+    return { changed: true };
+  } finally {
+    engineBusy = '';
+  }
+}
+
+function engineFailureMessage(error) {
+  if (error?.name === 'TimeoutError' || error?.name === 'AbortError') return '请求超时';
+  return error?.message || String(error);
+}
+
+async function fetchLatestEngineRelease() {
+  if (engineReleaseCache && Date.now() - engineReleaseCache.at < 120000) return engineReleaseCache.value;
+  let response;
+  try {
+    response = await fetch(ENGINE_RELEASES_URL, {
+      headers: {
+        'Accept': 'application/vnd.github+json',
+        'User-Agent': `${APP_NAME}/${APP_VERSION}`
+      },
+      signal: AbortSignal.timeout(20000)
+    });
+  } catch (error) {
+    throw httpError(502, `无法连接 GitHub 查询 FFmpeg 更新：${engineFailureMessage(error)}。可以导入本地 ZIP 进行热更新。`);
+  }
+  if (!response.ok) throw httpError(502, `GitHub 返回 HTTP ${response.status}，请稍后再试或导入本地 ZIP。`);
+  let releases;
+  try {
+    releases = await response.json();
+  } catch {
+    throw httpError(502, '上游发布信息格式异常');
+  }
+  let release = null;
+  let asset = null;
+  for (const item of Array.isArray(releases) ? releases : []) {
+    if (item.draft || item.prerelease) continue;
+    const found = (item.assets || []).find((candidate) => /-essentials_build\.zip$/i.test(String(candidate.name || '')));
+    if (found) {
+      release = item;
+      asset = found;
+      break;
+    }
+  }
+  if (!release || !asset || !asset.browser_download_url) throw httpError(502, '上游没有可用的 essentials ZIP 构建');
+  const value = {
+    tag: String(release.tag_name || ''),
+    name: String(release.name || release.tag_name || ''),
+    publishedAt: release.published_at || '',
+    htmlUrl: String(release.html_url || ''),
+    asset: {
+      name: String(asset.name || ''),
+      size: Number(asset.size) || 0,
+      url: String(asset.browser_download_url || ''),
+      apiUrl: String(asset.url || '')
+    }
+  };
+  engineReleaseCache = { at: Date.now(), value };
+  return value;
+}
+
+async function checkEngineUpdate() {
+  const latest = await fetchLatestEngineRelease();
+  const currentTag = engineState.upstreamTag || (engineState.source === 'bundled' ? '9.1' : '');
+  const same = latest.tag === currentTag || (latest.asset.name && latest.asset.name === engineState.assetName);
+  return {
+    current: {
+      activeId: engineState.source === 'bundled' ? 'bundled' : engineState.id,
+      label: engineState.label,
+      version: ffmpegInfo.version || '',
+      upstreamTag: currentTag
+    },
+    latest,
+    updateAvailable: !same,
+    channel: 'Gyan.dev 上游 essentials 构建'
+  };
+}
+
+async function installEnginePackage(options) {
+  if (!IS_WIN) throw httpError(501, '引擎热更新目前仅支持 Windows');
+  const id = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14) + '-' + crypto.randomBytes(3).toString('hex');
+  const stagingDir = path.join(ENGINE_STAGING_DIR, id);
+  const finalDir = engineVersionDir(id);
+  const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const extractScript = path.join(ROOT, 'scripts', 'extract-engine.ps1');
+  await fsp.mkdir(stagingDir, { recursive: true });
+  try {
+    try {
+      await execCapture(powershell, [
+        '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', extractScript,
+        '-ZipPath', options.zipPath, '-Destination', stagingDir
+      ], 180000);
+    } catch (error) {
+      if (/ENGINE_ZIP_MISSING_ENTRY/.test(error.message)) {
+        throw httpError(422, '引擎 ZIP 中缺少 ffmpeg.exe 或 ffprobe.exe（支持 bin/ 子目录或压缩包根目录）');
+      }
+      if (/ENGINE_ZIP_ENTRY_TOO_LARGE/.test(error.message)) throw httpError(422, '引擎可执行文件大小为 0 或超过 600 MB 限制');
+      throw httpError(422, `无法读取引擎 ZIP，请确认它是有效的 gyan.dev 或自备 FFmpeg 压缩包：${error.message}`);
+    }
+    const candidateFfmpeg = path.join(stagingDir, 'ffmpeg.exe');
+    const candidateProbe = path.join(stagingDir, 'ffprobe.exe');
+    if (!(await exists(candidateFfmpeg)) || !(await exists(candidateProbe))) throw httpError(422, '压缩包中缺少 bin/ffmpeg.exe 或 bin/ffprobe.exe');
+    const inspected = await inspectEngine(candidateFfmpeg, candidateProbe);
+    if (!inspected.ffmpegInfo.available) throw httpError(422, '候选 FFmpeg 无法启动');
+    if (!inspected.ffprobeInfo.available) throw httpError(422, '候选 ffprobe 无法启动');
+    if (!inspected.capabilities.encoders.libx264 || !inspected.capabilities.encoders.aac) {
+      throw httpError(422, '候选引擎缺少 libx264 或 AAC 编码器，为保护现有功能未替换');
+    }
+    const testFile = path.join(TEMP_DIR, `engine-check-${id}.mp4`);
+    try {
+      await execCapture(candidateFfmpeg, [
+        '-hide_banner', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=10',
+        '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-t', '0.3',
+        '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+        '-c:a', 'aac', '-b:a', '64k', testFile
+      ], 60000);
+      const stat = await fsp.stat(testFile);
+      if (stat.size < 1024) throw new Error('自检输出为空');
+      await execCapture(candidateProbe, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', testFile], 20000);
+    } catch (error) {
+      throw httpError(422, `候选引擎未通过编码自检：${error.message}`);
+    } finally {
+      await fsp.rm(testFile, { force: true }).catch(() => {});
+    }
+    const installedAt = new Date().toISOString();
+    const meta = {
+      id,
+      source: options.source || 'managed',
+      label: options.label || '自定义 FFmpeg',
+      version: inspected.ffmpegInfo.version,
+      releaseDate: options.releaseDate || '',
+      installedAt,
+      upstreamTag: options.upstreamTag || '',
+      upstreamName: options.upstreamName || '',
+      assetName: options.assetName || '',
+      archiveSha256: options.archiveSha256 || ''
+    };
+    await fsp.rename(stagingDir, finalDir);
+    await saveJson(path.join(finalDir, 'meta.json'), meta);
+    await saveJson(ENGINE_POINTER, { id, updatedAt: installedAt });
+    FFMPEG = engineBinary(finalDir, 'ffmpeg');
+    FFPROBE = engineBinary(finalDir, 'ffprobe');
+    engineDir = finalDir;
+    ffmpegInfo = inspected.ffmpegInfo;
+    ffprobeInfo = inspected.ffprobeInfo;
+    capabilities = inspected.capabilities;
+    engineState = meta;
+    engineReleaseCache = null;
+    log(`FFmpeg 引擎已热切换到 ${meta.label} (${meta.version})`);
+    return meta;
+  } catch (error) {
+    await fsp.rm(stagingDir, { recursive: true, force: true }).catch(() => {});
+    throw error;
+  }
+}
+
+async function downloadEngineZip(asset, destination) {
+  const candidates = [];
+  if (asset.apiUrl) candidates.push({ url: asset.apiUrl, headers: { 'Accept': 'application/octet-stream' } });
+  if (asset.url) candidates.push({ url: asset.url, headers: {} });
+  let lastError = null;
+  for (const candidate of candidates) {
+    const controller = new AbortController();
+    let lastData = Date.now();
+    let stalled = false;
+    let oversized = false;
+    let headerTimer = setTimeout(() => { stalled = true; controller.abort(); }, 30000);
+    let response;
+    try {
+      response = await fetch(candidate.url, {
+        headers: { 'User-Agent': `${APP_NAME}/${APP_VERSION}`, ...candidate.headers },
+        redirect: 'follow',
+        signal: controller.signal
+      });
+      clearTimeout(headerTimer);
+      if (!response.ok || !response.body) {
+        lastError = new Error(`HTTP ${response.status}`);
+        controller.abort();
+        continue;
+      }
+    } catch (error) {
+      clearTimeout(headerTimer);
+      lastError = error;
+      continue;
+    }
+    const idleTimer = setInterval(() => {
+      if (Date.now() - lastData > 30000) {
+        stalled = true;
+        controller.abort();
+      }
+    }, 5000);
+    const totalTimer = setTimeout(() => controller.abort(), 10 * 60 * 1000);
+    let received = 0;
+    try {
+      const source = Readable.from((async function* () {
+        for await (const chunk of response.body) {
+          lastData = Date.now();
+          received += chunk.length;
+          if (received > MAX_ENGINE_ZIP_BYTES) {
+            oversized = true;
+            controller.abort();
+            throw new Error('ENGINE_ZIP_TOO_LARGE');
+          }
+          yield chunk;
+        }
+      })());
+      await pipeline(source, fs.createWriteStream(destination));
+      if (received < 1024 * 1024) throw new Error('下载的引擎更新包异常（文件过小）');
+      if (asset.size && received !== asset.size) throw new Error(`引擎更新包大小不匹配：期望 ${asset.size}，实际 ${received}`);
+      return { bytes: received };
+    } catch (error) {
+      await fsp.rm(destination, { force: true }).catch(() => {});
+      if (oversized) throw httpError(413, '上游引擎包超过 600 MB 限制');
+      lastError = stalled ? new Error('下载超时或连接中断') : error;
+    } finally {
+      clearInterval(idleTimer);
+      clearTimeout(totalTimer);
+      controller.abort();
+    }
+  }
+  throw httpError(502, `下载引擎更新失败：${engineFailureMessage(lastError)}。可以稍后重试，或导入本地 ZIP 进行热更新。`);
+}
+
+async function installLatestEngineUpdate() {
+  if (engineBusy) throw httpError(409, '引擎正在更新，请稍候再试');
+  engineBusy = 'latest';
+  const zipPath = path.join(TEMP_DIR, `engine-update-${crypto.randomUUID()}.zip`);
+  try {
+    const latest = await fetchLatestEngineRelease();
+    if (!latest.asset.url) throw httpError(502, '上游没有可下载的引擎包');
+    if (latest.asset.size > MAX_ENGINE_ZIP_BYTES) throw httpError(413, '上游引擎包超过 600 MB 限制');
+    await downloadEngineZip(latest.asset, zipPath);
+    const archiveSha256 = await sha256File(zipPath);
+    return await installEnginePackage({
+      zipPath,
+      source: 'upstream',
+      label: `Gyan.dev ${latest.tag} essentials`,
+      releaseDate: latest.publishedAt,
+      upstreamTag: latest.tag,
+      upstreamName: latest.name,
+      assetName: latest.asset.name,
+      archiveSha256
+    });
+  } finally {
+    engineBusy = '';
+    await fsp.rm(zipPath, { force: true }).catch(() => {});
+  }
+}
+
+async function installLocalEngineUpload(req) {
+  if (engineBusy) throw httpError(409, '引擎正在更新，请稍候再试');
+  engineBusy = 'local';
+  let displayName = 'ffmpeg-update.zip';
+  try {
+    displayName = decodeURIComponent(String(req.headers['x-file-name'] || displayName));
+  } catch {}
+  displayName = sanitizeFilename(displayName, 'ffmpeg-update.zip');
+  const zipPath = path.join(TEMP_DIR, `engine-upload-${crypto.randomUUID()}.zip`);
+  let aborted = false;
+  let received = 0;
+  req.on('data', (chunk) => {
+    received += chunk.length;
+    if (received > MAX_ENGINE_ZIP_BYTES && !aborted) {
+      aborted = true;
+      req.destroy();
+    }
+  });
+  try {
+    if (!/\.zip$/i.test(displayName)) throw httpError(415, '请选择 .zip 格式的 FFmpeg 引擎包');
+    const contentLength = Number(req.headers['content-length'] || 0);
+    if (contentLength > MAX_ENGINE_ZIP_BYTES) throw httpError(413, '引擎包超过 600 MB 限制');
+    if (aborted) throw httpError(413, '引擎包超过 600 MB 限制');
+    await pipeline(req, fs.createWriteStream(zipPath));
+    const stat = await fsp.stat(zipPath);
+    if (stat.size < 1024) throw httpError(400, '上传的引擎包为空或过小');
+    if (stat.size > MAX_ENGINE_ZIP_BYTES) throw httpError(413, '引擎包超过 600 MB 限制');
+    const archiveSha256 = await sha256File(zipPath);
+    return await installEnginePackage({
+      zipPath,
+      source: 'local',
+      label: `本地包：${displayName}`,
+      assetName: displayName,
+      archiveSha256
+    });
+  } catch (error) {
+    if (aborted && !error.statusCode) throw httpError(413, '引擎包超过 600 MB 限制');
+    throw error;
+  } finally {
+    engineBusy = '';
+    await fsp.rm(zipPath, { force: true }).catch(() => {});
+  }
 }
 
 async function listDisk() {
@@ -771,6 +1269,169 @@ function buildEditArgs(media, rawSettings, outputPath) {
   if (threads > 0) args.push('-threads', String(Math.round(Math.min(64, threads))));
   args.push(outputPath);
   return args;
+}
+
+/* ======================== Output size preview (estimate) ======================== */
+
+const CODEC_EFFICIENCY = { h264: 1, hevc: 0.72, av1: 0.64, vp9: 0.8, vp8: 0.9, mpeg4: 1.2, mpeg2video: 1.25, wmv3: 1.15, msmpeg4v3: 1.3, prores: 3.2 };
+const PRESET_FACTORS = { ultrafast: 1.13, superfast: 1.09, veryfast: 1.05, faster: 1.025, fast: 1.01, medium: 1, slow: 0.975, slower: 0.95, veryslow: 0.93 };
+
+function estimateAudioBytes(settings, fmt, summary, duration, sourceAudioBitrate) {
+  if (!summary.hasAudio) return 0;
+  const requested = settings.audioCodec && settings.audioCodec !== 'auto' ? settings.audioCodec : (fmt.acodec || 'aac');
+  if (requested === 'none') return 0;
+  if (requested === 'copy') return Math.max(0, sourceAudioBitrate * duration / 8);
+  const sampleRate = Number(settings.sampleRate) || Number(summary.sampleRate) || 48000;
+  const channels = [1, 2].includes(Number(settings.channels)) ? Number(settings.channels) : (Number(summary.audioChannels) || 2);
+  if (requested === 'flac') return sampleRate * channels * 2 * 0.55 * duration;
+  if (requested === 'pcm' || requested === 'pcm_s16le') return sampleRate * channels * 2 * duration;
+  const bitrateKbps = Math.round(safeNumber(settings.audioBitrate, 192, 32, 512));
+  return bitrateKbps * 1000 * duration / 8;
+}
+
+function estimateFrameBytes(pixels, fmt, operation, settings) {
+  if (fmt.ext === 'png') return pixels * 1.8 + 2048;
+  if (fmt.ext === 'webp') {
+    const quality = operation === 'convert' ? Math.round(100 - safeNumber(settings.crf, 80, 0, 51)) : 75;
+    return pixels * 0.22 * Math.pow(0.93, quality - 60) + 1024;
+  }
+  const q = operation === 'convert' ? Math.max(2, Math.min(31, Math.round(safeNumber(settings.crf, 4, 2, 31)))) : 4;
+  return pixels * 0.45 * Math.pow(0.91, q - 2) + 1024;
+}
+
+function estimateOutputSize(media, operation, rawSettings) {
+  const raw = rawSettings && typeof rawSettings === 'object' ? { ...rawSettings } : {};
+  const fmt = FORMATS[raw.format] || FORMATS.mp4;
+  const settings = { ...raw };
+  const summary = media.summary || {};
+  const streams = Array.isArray(media.probe?.streams) ? media.probe.streams : [];
+  const videoStream = streams.find((stream) => stream.codec_type === 'video' && stream.disposition?.attached_pic !== 1);
+  const audioStream = streams.find((stream) => stream.codec_type === 'audio');
+  const sourceDuration = Math.max(0.01, Number(summary.duration) || 0.01);
+  const sourceSize = Math.max(0, Number(media.size) || 0);
+  const totalBitrate = Number(summary.bitrate) || (sourceSize > 0 ? sourceSize * 8 / sourceDuration : 0);
+  let sourceAudioBitrate = Number(audioStream?.bit_rate) || 0;
+  let sourceVideoBitrate = Number(videoStream?.bit_rate) || 0;
+  if (!sourceVideoBitrate && videoStream && totalBitrate > 0) {
+    sourceVideoBitrate = Math.max(10000, totalBitrate - (sourceAudioBitrate || (audioStream ? Math.min(totalBitrate * 0.2, 192000) : 0)));
+  }
+  if (!sourceAudioBitrate && audioStream) {
+    sourceAudioBitrate = Math.max(16000, totalBitrate > sourceVideoBitrate ? totalBitrate - sourceVideoBitrate : (sourceVideoBitrate > 0 ? 0 : totalBitrate * 0.15));
+  }
+  const start = operation === 'edit' ? safeNumber(settings.start, 0, 0, 86400 * 24) : 0;
+  const endRaw = operation === 'edit' ? safeNumber(settings.end, 0, 0, 86400 * 24) : sourceDuration;
+  const end = endRaw > start ? Math.min(endRaw, sourceDuration) : sourceDuration;
+  const clipDuration = operation === 'edit' ? Math.max(0.01, end > start ? end - start : sourceDuration - start) : sourceDuration;
+  const speed = operation === 'edit' ? safeNumber(settings.speed, 1, 0.25, 4) : 1;
+  const outDuration = operation === 'edit' ? Math.max(0.01, clipDuration / speed) : sourceDuration;
+  const makeResult = (bytes, method, note = '按源素材码率与当前设置估算，实际以导出为准') => ({
+    available: Number.isFinite(bytes) && bytes > 0,
+    bytes: Math.max(0, Math.round(bytes || 0)),
+    duration: Math.round(outDuration * 100) / 100,
+    method,
+    note
+  });
+
+  if (fmt.type === 'audio') {
+    if (!summary.hasAudio) return makeResult(0, 'audio', '源素材没有音频轨，无法导出音频');
+    if (settings.audioCodec === 'none') return makeResult(0, 'audio', '当前设置为移除音轨');
+    const bytes = estimateAudioBytes(settings, fmt, summary, outDuration, sourceAudioBitrate);
+    return makeResult(bytes * 1.002, 'audio');
+  }
+  if (!videoStream) return makeResult(0, 'video', '源素材没有视频轨，无法按此格式输出');
+
+  let outW = Math.max(1, Number(summary.width) || 1);
+  let outH = Math.max(1, Number(summary.height) || 1);
+  if (operation === 'convert') {
+    const resolution = String(settings.resolution || 'source');
+    let w = 0;
+    let h = 0;
+    if (resolution === 'custom') {
+      w = Math.round(safeNumber(settings.customWidth, 0, 2, 7680) / 2) * 2;
+      h = Math.round(safeNumber(settings.customHeight, 0, 2, 4320) / 2) * 2;
+    } else if (/^\d+p$/.test(resolution)) {
+      const sizes = { 2160: [3840, 2160], 1440: [2560, 1440], 1080: [1920, 1080], 720: [1280, 720], 480: [854, 480], 360: [640, 360] };
+      const found = sizes[Number(resolution.slice(0, -1))];
+      if (found) [w, h] = found;
+    } else if (/^\d+x\d+$/.test(resolution)) {
+      [w, h] = resolution.split('x').map(Number);
+    }
+    if (w > 1 && h > 1) { outW = w; outH = h; }
+  } else {
+    if (settings.crop?.enabled) {
+      const cw = Math.round(safeNumber(settings.crop.width, 0, 2, 7680) / 2) * 2;
+      const ch = Math.round(safeNumber(settings.crop.height, 0, 2, 4320) / 2) * 2;
+      if (cw > 1 && ch > 1) { outW = cw; outH = ch; }
+    }
+    if (settings.scale?.enabled) {
+      const sw = Math.round(safeNumber(settings.scale.width, 1280, 2, 7680) / 2) * 2;
+      const sh = Math.round(safeNumber(settings.scale.height, 720, 2, 4320) / 2) * 2;
+      outW = sw; outH = sh;
+    }
+    if (settings.rotate === '90' || settings.rotate === '270') [outW, outH] = [outH, outW];
+  }
+  const srcPixels = Math.max(1, (Number(summary.width) || 1) * (Number(summary.height) || 1));
+  const outPixels = Math.max(1, outW * outH);
+
+  if (fmt.type === 'image') {
+    const bytes = estimateFrameBytes(outPixels, fmt, operation, settings);
+    return makeResult(bytes, 'image', '单帧图片大小估算，实际以导出为准');
+  }
+  if (fmt.type === 'animation') {
+    const gifWidth = Math.round(safeNumber(settings.gifWidth, 640, 64, 1920) / 2) * 2;
+    let gifHeight;
+    if (operation === 'convert') {
+      gifHeight = Math.max(2, Math.round((Number(summary.height) || 1) * gifWidth / Math.max(1, Number(summary.width) || 1) / 2) * 2);
+    } else {
+      gifHeight = Math.max(2, Math.round(outH * gifWidth / Math.max(1, outW) / 2) * 2);
+    }
+    const gifFps = safeNumber(settings.gifFps, 12, 1, 30);
+    const frames = Math.max(1, Math.round(outDuration * gifFps));
+    // Bayer-dithered 160-colour GIFs are much larger than flat-colour ones.
+    const bytes = 120 * 1024 + gifWidth * gifHeight * frames * 0.5;
+    return makeResult(bytes, 'gif', '按 GIF 尺寸、帧率和时长估算，实际以导出为准');
+  }
+
+  if (fmt.ext === 'webm') {
+    if (['h264', 'hevc'].includes(settings.videoCodec)) settings.videoCodec = 'vp9';
+    if (settings.videoCodec === 'copy' && !['vp8', 'vp9', 'av1'].includes(String(summary.videoCodec).toLowerCase())) settings.videoCodec = 'vp9';
+    if (!['opus', 'vorbis', 'none', 'copy'].includes(settings.audioCodec)) settings.audioCodec = 'opus';
+  }
+  if (operation === 'convert' && settings.videoCodec === 'copy' && videoFilterFor(settings).length > 0) settings.videoCodec = 'auto';
+  let videoCodec = settings.videoCodec && settings.videoCodec !== 'auto' ? settings.videoCodec : (fmt.vcodec || 'h264');
+  const requestedAudio = settings.audioCodec === 'auto' ? (fmt.acodec || 'aac') : settings.audioCodec;
+  let videoBytes = 0;
+  if (videoCodec === 'copy') {
+    videoBytes = sourceVideoBitrate * clipDuration / 8;
+  } else {
+    const rateMode = settings.rateMode === 'bitrate' ? 'bitrate' : 'crf';
+    if (rateMode === 'bitrate') {
+      const bitrate = Math.round(safeNumber(settings.videoBitrate, 6000, 100, 200000));
+      videoBytes = bitrate * 1000 * outDuration / 8;
+    } else {
+      const sourceCodec = String(summary.videoCodec || '').toLowerCase();
+      const sourceEff = CODEC_EFFICIENCY[sourceCodec] || 1;
+      const targetEff = CODEC_EFFICIENCY[videoCodec] || 1;
+      const crf = Math.round(safeNumber(settings.crf, operation === 'edit' ? 20 : 22, 0, 51));
+      const crfFactor = Math.pow(2, (23 - crf) / 6);
+      const resolutionFactor = Math.pow(outPixels / srcPixels, 0.82);
+      let fpsFactor = 1;
+      if (operation === 'convert' && settings.fps && settings.fps !== 'source') {
+        const requestedFps = Number(settings.fps);
+        if (requestedFps > 0 && Number(summary.fps) > 0) {
+          fpsFactor = Math.pow(Math.min(4, Math.max(0.25, requestedFps / Number(summary.fps))), 0.75);
+        }
+      }
+      const preset = PRESET_FACTORS[settings.preset] || 1;
+      const hwFactor = settings.hardware && settings.hardware !== 'none' && settings.hardware !== 'auto' ? 1.12 : 1;
+      const videoBitrate = sourceVideoBitrate * resolutionFactor * fpsFactor * (targetEff / sourceEff) * crfFactor * preset * hwFactor;
+      videoBytes = videoBitrate * clipDuration / 8;
+    }
+  }
+  const audioBytes = estimateAudioBytes({ ...settings, audioCodec: requestedAudio }, fmt, summary, outDuration, sourceAudioBitrate);
+  const containerFactor = fmt.ext === 'mp4' || fmt.ext === 'mov' || fmt.ext === 'mkv' ? 1.012 : 1.004;
+  const bytes = (videoBytes + audioBytes) * containerFactor + (fmt.ext === 'mp4' || fmt.ext === 'mov' ? 4096 : 512);
+  return makeResult(bytes, 'video');
 }
 
 function createJobSpec(media, operation, settings) {
@@ -1209,6 +1870,7 @@ async function handleApi(req, res, url) {
 
   if (method === 'GET' && pathname === '/api/system') {
     const disk = await listDisk();
+    const engine = await getEnginePayload();
     return sendJson(res, 200, {
       app: {
         name: APP_NAME,
@@ -1226,12 +1888,13 @@ async function handleApi(req, res, url) {
         ...ffmpegInfo,
         binary: FFMPEG,
         probeBinary: FFPROBE,
-        build: 'gyan.dev 9.1 essentials (GPLv3)',
-        releaseDate: '2026-11-20',
+        build: engineState.label,
+        releaseDate: engineState.releaseDate || '',
         officialSite: 'https://ffmpeg.org/'
       },
       ffprobe: ffprobeInfo,
       capabilities,
+      engine,
       disk,
       counts: {
         media: mediaStore.size,
@@ -1239,6 +1902,54 @@ async function handleApi(req, res, url) {
         running: runningJobs.size,
         queued: [...jobStore.values()].filter((job) => job.status === 'queued').length
       }
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/engine/check-update') {
+    return sendJson(res, 200, await checkEngineUpdate());
+  }
+
+  if (method === 'POST' && pathname === '/api/engine/update-latest') {
+    if (engineBusy) return sendError(res, 409, '引擎正在更新，请稍候再试');
+    const meta = await installLatestEngineUpdate();
+    return sendJson(res, 200, {
+      ok: true,
+      changed: true,
+      meta,
+      engine: await getEnginePayload(),
+      ffmpeg: ffmpegInfo,
+      ffprobe: ffprobeInfo,
+      capabilities,
+      message: `已热更新到 ${meta.label}`
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/engine/install-local') {
+    if (engineBusy) return sendError(res, 409, '引擎正在更新，请稍候再试');
+    const meta = await installLocalEngineUpload(req);
+    return sendJson(res, 200, {
+      ok: true,
+      changed: true,
+      meta,
+      engine: await getEnginePayload(),
+      ffmpeg: ffmpegInfo,
+      ffprobe: ffprobeInfo,
+      capabilities,
+      message: `已热更新到 ${meta.label}`
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/engine/activate') {
+    const body = await readJsonBody(req);
+    const result = await activateEngine(String(body.id || ''));
+    return sendJson(res, 200, {
+      ok: true,
+      changed: result.changed,
+      engine: await getEnginePayload(),
+      ffmpeg: ffmpegInfo,
+      ffprobe: ffprobeInfo,
+      capabilities,
+      message: result.changed ? '已切换 FFmpeg 引擎' : '已经是当前引擎'
     });
   }
 
@@ -1334,6 +2045,7 @@ async function handleApi(req, res, url) {
     const operation = body.operation === 'edit' ? 'edit' : 'convert';
     try {
       const preview = createPreviewSpec(item, operation, body.settings || {});
+      preview.estimate = estimateOutputSize(item, operation, body.settings || {});
       return sendJson(res, 200, preview);
     } catch (error) {
       return sendError(res, error.statusCode || 400, error.message);
@@ -1497,10 +2209,11 @@ function tryListen(server, port, attempts = 0) {
 
 async function main() {
   ensureDirsSync();
+  await loadActiveEngine();
   await initFFmpegInfo();
   await detectCapabilities();
   await loadState();
-  log(`FFmpeg: ${ffmpegInfo.available ? ffmpegInfo.version : '未找到'}`);
+  log(`FFmpeg 引擎: ${engineState.label} · ${ffmpegInfo.available ? ffmpegInfo.version : '未找到'}`);
   log(`数据目录: ${DATA_DIR}`);
   log(`任务并发: ${MAX_JOBS}`);
   const server = http.createServer(handleRequest);

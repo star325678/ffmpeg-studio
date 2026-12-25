@@ -4,14 +4,14 @@
     Build the portable release ZIP from this source tree.
 .DESCRIPTION
     Requires runtime\node.exe and ffmpeg\bin\ffmpeg.exe to be present.
-    Produces dist\FFmpegStudio-1.1.0-win64.zip and a .sha256 file.
+    Produces dist\FFmpegStudio-1.2.0-win64.zip and a .sha256 file.
 #>
 [CmdletBinding()]
 param()
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$version = '1.1.0'
+$version = '1.2.0'
 $dist = Join-Path $root 'dist'
 $stageRoot = Join-Path $dist 'stage'
 $stageApp = Join-Path $stageRoot 'FFmpegStudio'

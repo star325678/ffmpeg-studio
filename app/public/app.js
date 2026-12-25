@@ -287,6 +287,8 @@
     advancedOpen: false,
     selftest: null,
     selftestRunning: false,
+    engineBusy: '',
+    engineCheck: null,
     booted: false,
     pollTimer: null,
     jobPollBusy: false,
@@ -908,6 +910,10 @@
 
           <div class="settings-footer">
             <div class="settings-footer-summary"><span>输出目录 <strong>data/outputs</strong></span><span>${selectedCount} 个任务</span></div>
+            <div class="output-estimate" id="convert-estimate" aria-live="polite">
+              <div class="output-estimate-main"><span>当前素材预计输出</span><strong id="convert-estimate-value">${media ? '估算中…' : '—'}</strong></div>
+              <small id="convert-estimate-note">按源素材码率与当前设置估算，实际以导出为准</small>
+            </div>
             <button class="btn btn-primary btn-block" type="button" data-action="start-convert" ${!media || !selectedCount ? 'disabled' : ''}>${icon('play')}开始转换${selectedCount ? ` · ${selectedCount}` : ''}</button>
           </div>
         </aside>
@@ -1146,6 +1152,10 @@
 
           <div class="settings-footer">
             <div class="settings-footer-summary"><span>${isImageOut ? '输出' : '输出片段'} <strong>${isImageOut ? '单帧' : fmtDuration(outputLength, true)}</strong></span><span>${isImageOut ? fmt.toUpperCase() : isAudioOut ? '提取音频' : fmt.toUpperCase()}</span></div>
+            <div class="output-estimate" id="edit-estimate" aria-live="polite">
+              <div class="output-estimate-main"><span>修剪后预计文件大小</span><strong id="edit-estimate-value">估算中…</strong></div>
+              <small id="edit-estimate-note">按源素材码率与当前设置估算，实际以导出为准</small>
+            </div>
             <div class="edit-actions" style="padding:0;border:0;background:none">
               <button class="btn btn-primary" type="button" data-action="start-edit">${icon(isImageOut ? 'image' : 'play')}${isImageOut ? '导出单帧' : '开始剪辑导出'}</button>
             </div>
@@ -1431,10 +1441,17 @@
   function renderSystem() {
     const system = state.system || {};
     const ffmpeg = system.ffmpeg || {};
+    const engine = system.engine || {};
     const caps = system.capabilities || {};
     const encoders = caps.encoders || {};
     const hardware = caps.hardware || {};
     const version = shortVersion(ffmpeg.version);
+    const activeEngineId = engine.activeId || 'bundled';
+    const engineBusy = state.engineBusy || engine.busy || '';
+    const engineCheck = state.engineCheck;
+    const engineBusyText = engineBusy === 'check' ? '正在检查可用更新' : engineBusy === 'latest' ? '正在下载并验证新引擎' : engineBusy === 'local' ? '正在解压并验证本地引擎包' : engineBusy === 'activate' ? '正在切换引擎' : '';
+    const engineSourceText = engine.source === 'upstream' ? '在线热更新' : engine.source === 'local' ? '本地 ZIP 热更新' : '内置引擎';
+    const engineVersions = Array.isArray(engine.versions) ? engine.versions : [];
     const tests = [
       ['libx264', 'H.264', 'libx264'],
       ['libx265', 'H.265', 'libx265'],
@@ -1459,9 +1476,10 @@
         <div class="system-hero-copy">
           <div class="page-eyebrow" style="margin-bottom:5px">本地原生引擎</div>
           <div class="system-version"><h1>FFmpeg ${esc(version)}</h1><span class="badge ${ffmpeg.available ? 'badge-accent' : 'badge-danger'}">${ffmpeg.available ? '就绪' : '未就绪'}</span></div>
-          <p class="system-desc">当前内置 <strong style="color:var(--text-soft)">9.1</strong>，2026-11-20 发布。essentials build 包含 H.264 / H.265 / AV1 / VP9 编码器与常用音频编码器。</p>
+          <p class="system-desc">当前使用 <strong style="color:var(--text-soft)">${esc(engine.label || ffmpeg.build || 'FFmpeg')}</strong>${ffmpeg.releaseDate ? `，${esc(String(ffmpeg.releaseDate).slice(0, 10))} 发布` : ''}。${engine.source && engine.source !== 'bundled' ? '这是热更新后的引擎，旧版本保留在下方列表中，可随时回退。' : 'essentials build 包含 H.264 / H.265 / AV1 / VP9 编码器与常用音频编码器。'}</p>
           <div class="system-meta">
             <span class="chip"><i></i>${ffmpeg.available ? '可执行' : '不可执行'}</span>
+            <span class="chip"><i></i>${engineSourceText}</span>
             <span class="chip"><i></i>GPL v3</span>
             <span class="chip"><i></i>${esc(system.app?.arch || 'x64')}</span>
             <span class="chip"><i></i>Node ${esc(system.app?.node || '—')}</span>
@@ -1477,6 +1495,55 @@
           <div class="sys-binary"><span>FFmpeg 可执行文件</span><code title="${attr(ffmpeg.binary)}">${esc(ffmpeg.binary || '—')}</code></div>
           <div class="sys-binary"><span>ffprobe 可执行文件</span><code title="${attr(ffmpeg.probeBinary)}">${esc(ffmpeg.probeBinary || '—')}</code></div>
           <div class="sys-binary"><span>工作目录</span><code title="${attr(system.app?.dataDir)}">${esc(system.app?.dataDir || '—')}</code></div>
+        </div>
+      </section>
+
+      <section class="panel engine-update-panel" aria-live="polite">
+        <div class="panel-head">
+          <h2>${icon('refresh')}FFmpeg 引擎热更新</h2>
+          <span class="badge badge-accent">无需重启应用</span>
+        </div>
+        <div class="panel-body">
+          <div class="engine-update-grid">
+            <div class="engine-update-copy">
+              <h3>换引擎，不用重装应用</h3>
+              <p class="engine-update-desc">从 gyan.dev 获取最新的 essentials 构建，或导入本地 ZIP。候选引擎会先检查版本、编码器并运行 H.264 + AAC 自检，通过后才切换；旧版本保留，可随时回退。正在运行的任务继续使用旧引擎，之后启动的任务使用新引擎。</p>
+              <div class="engine-update-actions">
+                <button class="btn" type="button" data-action="check-engine-update" ${engineBusy ? 'disabled' : ''}>${icon(engineBusy === 'check' ? 'loader' : 'refresh')}${engineBusy === 'check' ? '正在检查…' : '检查更新'}</button>
+                <button class="btn btn-primary" type="button" data-action="update-engine-latest" ${engineBusy || !engineCheck?.updateAvailable ? 'disabled' : ''}>${icon(engineBusy === 'latest' ? 'loader' : 'download')}${engineBusy === 'latest' ? '下载并验证中…' : engineCheck ? (engineCheck.updateAvailable ? '下载并热更新' : '已是最新') : '先检查更新'}</button>
+                <button class="btn" type="button" data-action="choose-engine-zip" ${engineBusy ? 'disabled' : ''}>${icon('upload')}导入本地 ZIP</button>
+              </div>
+              ${engineBusy ? `<div class="engine-busy-note">${icon('loader')}<span>${esc(engineBusyText)}。下载大文件可能需要一些时间，请不要关闭页面。</span></div>` : ''}
+              ${engineCheck ? `
+                <div class="engine-check-result ${engineCheck.updateAvailable ? 'is-available' : ''}">
+                  <div class="engine-check-line"><strong>${engineCheck.updateAvailable ? '发现新构建' : '已是最新'}</strong><a href="${attr(engineCheck.latest?.htmlUrl || 'https://github.com/GyanD/codexffmpeg/releases')}" target="_blank" rel="noreferrer">${esc(engineCheck.latest?.tag || '上游发布')} ${icon('external')}</a></div>
+                  <p>${esc(engineCheck.latest?.asset?.name || '')}${engineCheck.latest?.asset?.size ? ` · ${fmtBytes(engineCheck.latest.asset.size)}` : ''}${engineCheck.latest?.publishedAt ? ` · ${esc(String(engineCheck.latest.publishedAt).slice(0, 10))}` : ''}</p>
+                  <p class="engine-check-hint">${engineCheck.updateAvailable ? '上游提供的是 Gyan.dev 最新 essentials 构建，通常为每日 git 快照。' : '当前热更新版本与上游这个构建一致。'}</p>
+                </div>` : '<div class="engine-check-empty">尚未检查更新。需要联网访问 GitHub；离线时可以直接导入本地 ZIP。</div>'}
+            </div>
+            <div class="engine-current-card">
+              <span class="engine-current-label">当前使用</span>
+              <strong>${esc(engine.label || ffmpeg.build || 'FFmpeg')}</strong>
+              <code>${esc(ffmpeg.version || '—')}</code>
+              <div class="engine-current-meta"><span>${engineSourceText}</span>${engine.installedAt ? `<span>${esc(String(engine.installedAt).slice(0, 10))} 安装</span>` : '<span>随应用安装</span>'}</div>
+            </div>
+          </div>
+          <div class="engine-history">
+            <div class="engine-history-title"><span>已安装版本</span><small>${engineVersions.length ? `${engineVersions.length} 个热更新版本` : '尚未安装热更新版本'}</small></div>
+            <div class="engine-version-list">
+              <div class="engine-version-row ${activeEngineId === 'bundled' ? 'active' : ''}">
+                <span class="engine-version-icon">${icon('shield')}</span>
+                <div class="engine-version-copy"><strong>${esc(engine.bundled?.label || '内置 FFmpeg 9.1')}</strong><small>应用自带 · 随时可回退</small></div>
+                ${activeEngineId === 'bundled' ? '<span class="badge badge-accent">当前使用</span>' : `<button class="btn btn-sm" type="button" data-action="activate-engine" data-id="bundled" ${engineBusy ? 'disabled' : ''}>${icon('rotateRight')}回退到此版本</button>`}
+              </div>
+              ${engineVersions.map((item) => `
+                <div class="engine-version-row ${item.active ? 'active' : ''}">
+                  <span class="engine-version-icon">${icon(item.source === 'upstream' ? 'download' : 'upload')}</span>
+                  <div class="engine-version-copy"><strong>${esc(item.label || item.id)}</strong><small>${esc(shortVersion(item.version) || '—')} · ${item.size ? fmtBytes(item.size) : ''} · ${esc(String(item.installedAt || '').slice(0, 10))} · ${item.source === 'upstream' ? '在线更新' : '本地 ZIP'}</small></div>
+                  ${item.active ? '<span class="badge badge-accent">当前使用</span>' : `<button class="btn btn-sm" type="button" data-action="activate-engine" data-id="${attr(item.id)}" ${engineBusy ? 'disabled' : ''}>${icon('rotateRight')}${item.source === 'upstream' ? '回退到此版本' : '设为当前'}</button>`}
+                </div>`).join('')}
+            </div>
+          </div>
         </div>
       </section>
 
@@ -1528,7 +1595,7 @@
         </section>
 
         <section class="panel">
-          <div class="panel-head"><h2>${icon('info')}关于与许可</h2><span class="badge">v${esc(system.app?.version || '1.1.0')}</span></div>
+          <div class="panel-head"><h2>${icon('info')}关于与许可</h2><span class="badge">v${esc(system.app?.version || '1.2.0')}</span></div>
           <div class="panel-body">
             <p class="text-10 muted" style="line-height:1.75;margin-bottom:13px">FFmpeg Studio 是一个本地优先的可视化界面。UI/交互设计参考了开源项目 <strong>dinoosauro/ffmpeg-web</strong>（MIT），并针对原生 FFmpeg 9 与 Windows 本地文件工作流重新实现。</p>
             <div class="about-links">
@@ -1720,6 +1787,18 @@
         case 'remove-media':
           await removeMedia(el.dataset.id);
           break;
+        case 'check-engine-update':
+          await checkEngineUpdates();
+          break;
+        case 'update-engine-latest':
+          await updateEngineLatest();
+          break;
+        case 'choose-engine-zip':
+          $('#engine-input')?.click();
+          break;
+        case 'activate-engine':
+          await activateEngineVersion(el.dataset.id);
+          break;
         case 'run-selftest':
           await runSelftest();
           break;
@@ -1879,6 +1958,104 @@
       if (manual) toast('引擎状态已刷新', '', 'success', 1800);
     } catch (error) {
       toast('刷新失败', error.message, 'error');
+    }
+  }
+
+  async function checkEngineUpdates() {
+    if (state.engineBusy) return;
+    state.engineBusy = 'check';
+    if (state.route === 'system') render();
+    try {
+      state.engineCheck = await api('/api/engine/check-update', { method: 'POST', body: '{}' });
+      if (state.engineCheck.updateAvailable) {
+        toast('发现新的 FFmpeg 构建', `${state.engineCheck.latest.tag} · ${fmtBytes(state.engineCheck.latest.asset.size)}`, 'info', 5000);
+      } else {
+        toast('已是最新', '当前热更新版本与上游构建一致', 'success', 3000);
+      }
+    } catch (error) {
+      toast('检查更新失败', error.message, 'error', 8000);
+    } finally {
+      state.engineBusy = '';
+      if (state.route === 'system') render();
+    }
+  }
+
+  async function updateEngineLatest() {
+    if (state.engineBusy) return;
+    const check = state.engineCheck;
+    if (!check?.updateAvailable || !check.latest) return;
+    const size = check.latest.asset?.size ? `（${fmtBytes(check.latest.asset.size)}）` : '';
+    const ok = window.confirm(`将下载 ${check.latest.tag} 的 essentials 构建${size} 并热更新当前 FFmpeg 引擎。\n\n下载后先运行自检，通过才会切换；旧版本保留，可随时回退。继续吗？`);
+    if (!ok) return;
+    state.engineBusy = 'latest';
+    if (state.route === 'system') render();
+    try {
+      const result = await api('/api/engine/update-latest', { method: 'POST', body: '{}' });
+      state.selftest = null;
+      state.engineCheck = { ...check, updateAvailable: false };
+      await refreshSystem();
+      toast('引擎热更新完成', result.message || 'FFmpeg 已切换，无需重启', 'success', 8000);
+    } catch (error) {
+      toast('引擎热更新失败', error.message, 'error', 10000);
+      await refreshSystem();
+    } finally {
+      state.engineBusy = '';
+      if (state.route === 'system') render();
+    }
+  }
+
+  async function installLocalEngine(file) {
+    if (!file || state.engineBusy) return;
+    if (!/\.zip$/i.test(file.name)) {
+      toast('请选择 ZIP 文件', '引擎包需要包含 bin/ffmpeg.exe 和 bin/ffprobe.exe', 'error', 6000);
+      return;
+    }
+    if (file.size > 600 * 1024 * 1024) {
+      toast('文件太大', '引擎 ZIP 不能超过 600 MB', 'error', 5000);
+      return;
+    }
+    const ok = window.confirm(`将把 ${file.name}（${fmtBytes(file.size)}）作为新的 FFmpeg 引擎。\n\n只会解出 ffmpeg.exe 与 ffprobe.exe，先通过自检才会切换；旧版本保留，可随时回退。继续吗？`);
+    if (!ok) return;
+    state.engineBusy = 'local';
+    if (state.route === 'system') render();
+    try {
+      const result = await api('/api/engine/install-local', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/zip', 'X-File-Name': encodeURIComponent(file.name) },
+        body: file
+      });
+      state.selftest = null;
+      state.engineCheck = null;
+      await refreshSystem();
+      toast('本地引擎已热更新', result.message || '自检通过并已切换', 'success', 8000);
+    } catch (error) {
+      toast('本地引擎包未应用', error.message, 'error', 10000);
+    } finally {
+      state.engineBusy = '';
+      if (state.route === 'system') render();
+    }
+  }
+
+  async function activateEngineVersion(id) {
+    if (!id || state.engineBusy) return;
+    const engine = state.system?.engine || {};
+    const item = id === 'bundled' ? { label: engine.bundled?.label || '内置 FFmpeg' } : (engine.versions || []).find((entry) => entry.id === id);
+    if (!item) return;
+    const ok = window.confirm(`切换到 ${item.label}？\n\n之后的转换和剪辑任务会使用这个引擎，当前版本仍保留，可再次切换回来。`);
+    if (!ok) return;
+    state.engineBusy = 'activate';
+    if (state.route === 'system') render();
+    try {
+      const result = await api('/api/engine/activate', { method: 'POST', body: JSON.stringify({ id }) });
+      state.selftest = null;
+      state.engineCheck = null;
+      await refreshSystem();
+      toast('FFmpeg 引擎已切换', result.message || '后续任务将使用所选版本', 'success', 6000);
+    } catch (error) {
+      toast('切换引擎失败', error.message, 'error', 8000);
+    } finally {
+      state.engineBusy = '';
+      if (state.route === 'system') render();
     }
   }
 
@@ -2069,18 +2246,34 @@
     previewTimer = setTimeout(generatePreview, delay);
   }
 
+  function updateOutputEstimate(operation, estimate) {
+    const value = $(`#${operation}-estimate-value`);
+    const note = $(`#${operation}-estimate-note`);
+    if (!value) return;
+    if (!estimate || !estimate.available) {
+      value.textContent = '—';
+      value.classList.add('is-muted');
+      if (note) note.textContent = estimate?.note || '选择素材并设置参数后显示估算大小';
+      return;
+    }
+    value.classList.remove('is-muted');
+    value.textContent = `约 ${fmtBytes(estimate.bytes)}`;
+    if (note) note.textContent = estimate.note || '按源素材码率与当前设置估算，实际以导出为准';
+  }
+
   async function generatePreview() {
     if (!['convert', 'edit'].includes(state.route)) return;
     const box = $('#command-preview');
     if (!box) return;
     const media = activeMedia();
+    const operation = state.route === 'edit' ? 'edit' : 'convert';
     if (!media) {
       box.textContent = 'ffmpeg -i <选择素材> …';
       state.lastCommand = '';
+      updateOutputEstimate(operation, null);
       return;
     }
     const seq = ++state.previewSeq;
-    const operation = state.route === 'edit' ? 'edit' : 'convert';
     const settings = operation === 'edit' ? state.edit : state.convert;
     try {
       const result = await api('/api/preview', {
@@ -2090,8 +2283,10 @@
       if (seq !== state.previewSeq || !$('#command-preview')) return;
       box.textContent = result.commandText;
       state.lastCommand = result.commandText;
+      updateOutputEstimate(operation, result.estimate);
     } catch (error) {
       if (seq === state.previewSeq && $('#command-preview')) box.textContent = `无法生成命令：${error.message}`;
+      if (seq === state.previewSeq) updateOutputEstimate(operation, { available: false, note: '当前设置无法估算输出大小' });
     }
   }
 
@@ -2292,6 +2487,11 @@
     $('#file-input')?.addEventListener('change', (event) => {
       handleIncomingFiles(event.target.files);
       event.target.value = '';
+    });
+    $('#engine-input')?.addEventListener('change', (event) => {
+      const file = event.target.files?.[0];
+      event.target.value = '';
+      if (file) installLocalEngine(file);
     });
 
     $('#menu-btn')?.addEventListener('click', openSidebar);
