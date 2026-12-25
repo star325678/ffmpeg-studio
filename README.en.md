@@ -1,6 +1,6 @@
 # FFmpeg Studio
 
-**A local-first, native FFmpeg GUI for Windows x64 · v1.0.1**
+**A local-first, native FFmpeg GUI for Windows x64 · v1.1.0**
 
 Drop video, audio, and image files into a browser window to convert, trim, crop, change speed, adjust color, add a text watermark, make GIFs, and inspect media metadata. Everything runs on the local machine with native FFmpeg 9.1. Files never leave the device.
 
@@ -14,16 +14,16 @@ Get the latest build from [Releases](../../releases/latest):
 
 | File | Description |
 | --- | --- |
-| `FFmpegStudio-1.0.1-win64.zip` | Complete portable directory build with Node.js and FFmpeg |
-| `FFmpegStudio-1.0.1-win64.zip.sha256` | Directory ZIP checksum |
-| `FFmpegStudio-Portable-1.0.1.exe` | Single-file portable launcher; extracts on first run |
-| `FFmpegStudio-Portable-1.0.1.exe.sha256` | Portable EXE checksum |
+| `FFmpegStudio-1.1.0-win64.zip` | Complete portable directory build with Node.js and FFmpeg |
+| `FFmpegStudio-1.1.0-win64.zip.sha256` | Directory ZIP checksum |
+| `FFmpegStudio-Portable-1.1.0.exe` | Single-file portable launcher; extracts on first run |
+| `FFmpegStudio-Portable-1.1.0.exe.sha256` | Portable EXE checksum |
 | `ffmpeg-9.1-source.tar.gz` | FFmpeg source snapshot from git tag `n9.1` (GPLv3 compliance) |
 
 Verify before running:
 
 ```powershell
-Get-FileHash .\FFmpegStudio-1.0.1-win64.zip -Algorithm SHA256
+Get-FileHash .\FFmpegStudio-1.1.0-win64.zip -Algorithm SHA256
 ```
 
 Compare the result with the published `.sha256` file.
@@ -39,7 +39,7 @@ No Node.js, FFmpeg, or browser extension installation is required. No administra
 
 ### Single-file version (optional)
 
-Download **`FFmpegStudio-Portable-1.0.1.exe`** and double-click it. On first launch it extracts to `%LOCALAPPDATA%\FFmpegStudio\app-1.0.1`; data lives in `%LOCALAPPDATA%\FFmpegStudio\data`. A tray icon stays running after the browser closes; use its **Exit FFmpeg Studio** menu item to stop the server. The EXE is not code-signed, so SmartScreen may warn; verify the SHA-256 first.
+Download **`FFmpegStudio-Portable-1.1.0.exe`** and double-click it. On first launch it extracts to `%LOCALAPPDATA%\FFmpegStudio\app-1.1.0`; data lives in `%LOCALAPPDATA%\FFmpegStudio\data`. A tray icon stays running after the browser closes; use its **Exit FFmpeg Studio** menu item to stop the server. The EXE is not code-signed, so SmartScreen may warn; verify the SHA-256 first.
 
 ### Requirements
 
@@ -49,6 +49,9 @@ Download **`FFmpegStudio-Portable-1.0.1.exe`** and double-click it. On first lau
 
 ## Features
 
+- Light-first interface with a remembered dark theme toggle
+- Task-focused dashboard, clear import target, common workflow presets, and responsive layouts down to 390 px
+- Accessible names for icon-only controls, keyboard-operable task/media cards, and a focus-trapped job dialog
 - Convert video to MP4 / MKV / WebM / MOV / GIF
 - Extract audio to MP3 / M4A / WAV / FLAC / OPUS
 - Export images to JPG / PNG / WEBP

@@ -12,7 +12,7 @@ param()
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$version = '1.0.1'
+$version = '1.1.0'
 $dist = Join-Path $root 'dist'
 $stage = Join-Path $dist 'portable-payload'
 $payload = Join-Path $dist "FFmpegStudio-payload-$version.zip"

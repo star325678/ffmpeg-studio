@@ -19,7 +19,7 @@ const { spawn } = require('child_process');
 const { pipeline } = require('stream/promises');
 
 const APP_NAME = 'FFmpeg Studio';
-const APP_VERSION = '1.0.1';
+const APP_VERSION = '1.1.0';
 const ROOT = path.resolve(__dirname, '..');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const DATA_DIR = path.resolve(process.env.FFSTUDIO_DATA || path.join(ROOT, 'data'));
@@ -982,10 +982,17 @@ async function createJobs(body) {
   }
   const targetFormat = FORMATS[settings.format];
   const created = [];
+  const skipped = [];
   for (const mediaId of mediaIds.slice(0, 50)) {
     const media = mediaStore.get(mediaId);
-    if (!media) continue;
-    if (targetFormat.type === 'audio' && !media.summary?.hasAudio) continue;
+    if (!media) {
+      skipped.push({ inputName: String(mediaId), reason: '素材不存在' });
+      continue;
+    }
+    if (targetFormat.type === 'audio' && !media.summary?.hasAudio) {
+      skipped.push({ inputName: media.originalName, reason: '没有音频轨' });
+      continue;
+    }
     const id = crypto.randomUUID();
     const createdAt = new Date().toISOString();
     const displayOutputName = operation === 'edit' ? editOutputName(media, settings) : convertOutputName(media, settings);
@@ -1017,9 +1024,11 @@ async function createJobs(body) {
     await persistJob(job);
     created.push(publicJob(job));
   }
-  if (!created.length) throw httpError(404, '未找到可用的媒体文件');
+  if (!created.length) {
+    throw httpError(404, skipped.length ? '所选素材没有可用于该输出的音视频轨' : '未找到可用的媒体文件');
+  }
   setTimeout(pumpQueue, 30);
-  return created;
+  return { created, skipped };
 }
 
 async function cancelJob(job) {
@@ -1344,8 +1353,8 @@ async function handleApi(req, res, url) {
   if (pathname === '/api/jobs' && method === 'POST') {
     const body = await readJsonBody(req);
     try {
-      const jobs = await createJobs(body);
-      return sendJson(res, 202, { jobs });
+      const { created, skipped } = await createJobs(body);
+      return sendJson(res, 202, { jobs: created, skipped });
     } catch (error) {
       return sendError(res, error.statusCode || 400, error.message);
     }

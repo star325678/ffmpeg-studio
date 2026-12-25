@@ -60,7 +60,9 @@
     file: '<path d="M6 3h7l5 5v13H6V3Z"/><path d="M13 3v5h5"/>',
     folderOpen: '<path d="M3.5 8V6.5A1.5 1.5 0 0 1 5 5h4l2 2h7a1.5 1.5 0 0 1 1.5 1.5V10"/><path d="M3.5 10h18l-2.2 7.5a2 2 0 0 1-1.9 1.5H5.6a2 2 0 0 1-1.9-1.5L3.5 10Z"/>',
     power: '<path d="M12 3v8M6.3 5.8a8 8 0 1 0 11.4 0"/>',
-    target: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".9" fill="currentColor" stroke="none"/>'
+    target: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".9" fill="currentColor" stroke="none"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>',
+    moon: '<path d="M20 15.5A8.5 8.5 0 0 1 8.5 4a7 7 0 1 0 11.5 11.5Z"/>'
   };
 
   const $ = (selector, root = document) => root.querySelector(selector);
@@ -74,6 +76,33 @@
     $$('[data-icon]', root).forEach((el) => {
       if (!el.innerHTML.trim()) el.innerHTML = icon(el.dataset.icon);
     });
+  }
+
+  const THEME_KEY = 'ffstudio.theme.v1';
+
+  function applyTheme(theme, persist = false) {
+    const next = theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.dataset.theme = next;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', next === 'dark' ? '#111513' : '#f6f4ef');
+    const button = $('#theme-toggle');
+    if (button) {
+      const label = next === 'dark' ? '切换到浅色模式' : '切换到深色模式';
+      button.innerHTML = icon(next === 'dark' ? 'sun' : 'moon');
+      button.setAttribute('aria-label', label);
+      button.setAttribute('title', label);
+      button.setAttribute('aria-pressed', next === 'dark' ? 'true' : 'false');
+    }
+    if (persist) {
+      try { localStorage.setItem(THEME_KEY, next); } catch {}
+    }
+  }
+
+  function savedTheme() {
+    try {
+      return localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
   }
 
   function esc(value) {
@@ -254,6 +283,7 @@
     edit: stored.edit,
     jobFilter: 'all',
     jobDetailId: null,
+    modalReturnFocus: null,
     advancedOpen: false,
     selftest: null,
     selftestRunning: false,
@@ -380,7 +410,10 @@
 
   function updateNavCounts() {
     const badge = $('#nav-convert-badge');
-    if (badge) badge.textContent = String(state.media.length);
+    if (badge) {
+      badge.textContent = String(state.media.length);
+      badge.hidden = state.media.length === 0;
+    }
     const live = $('#nav-live');
     if (live) live.hidden = !state.jobs.some((j) => j.status === 'running');
   }
@@ -440,7 +473,6 @@
     return `
       <div class="page-head">
         <div>
-          <div class="page-eyebrow">${esc(eyebrow)}</div>
           <h1 class="page-title">${title}</h1>
           ${subtitle ? `<p class="page-sub">${subtitle}</p>` : ''}
         </div>
@@ -484,22 +516,16 @@
     const jobs = state.jobs;
     const completed = jobs.filter((j) => j.status === 'completed');
     const active = jobs.filter((j) => ['running', 'queued'].includes(j.status));
-    const running = jobs.find((j) => j.status === 'running');
     const latestMedia = state.media[0];
     const totalOutput = completed.reduce((sum, j) => sum + (j.outputSize || 0), 0);
     const free = system.disk?.free || 0;
     const version = shortVersion(system.ffmpeg?.version);
-    const heroPct = running ? Math.min(99, running.progress || 0) : 72;
-    const heroName = running ? running.outputName : latestMedia ? latestMedia.name : '准备开始第一次转换';
-    const heroSub = running ? `${STATUS_LABEL.running} · ${Math.round(running.progress || 0)}% · ${running.speed ? running.speed.toFixed(2) + '×' : '正在启动'}` : latestMedia ? `${latestMedia.summary?.width || 0}×${latestMedia.summary?.height || 0} · ${fmtDuration(latestMedia.summary?.duration || 0)}` : '拖入素材，全部处理都在本机完成';
-    const wave = Array.from({ length: 42 }, (_, i) => {
-      const h = 22 + Math.round(Math.abs(Math.sin(i * 1.7) * 42) + (i % 5) * 4);
-      const done = i / 42 < heroPct / 100;
-      return `<i class="${done ? 'done' : ''}" style="--h:${Math.min(100, h)}%"></i>`;
-    }).join('');
+    const available = Boolean(system.ffmpeg?.available);
+    const hardware = system.capabilities?.hardware || {};
+    const hardwareLabel = hardware.nvidia ? 'NVIDIA NVENC' : hardware.intel ? 'Intel Quick Sync' : hardware.amd ? 'AMD AMF' : 'CPU 编码';
 
     const recentRows = jobs.slice(0, 6).map((job) => `
-      <tr data-action="open-job" data-id="${attr(job.id)}" style="cursor:pointer">
+      <tr data-action="open-job" data-id="${attr(job.id)}" role="button" tabindex="0" style="cursor:pointer">
         <td>
           <div class="job-name-cell">
             <span class="job-file-icon">${icon(kindIcon(mediaKindForJob(job)))}</span>
@@ -507,151 +533,126 @@
           </div>
         </td>
         <td>${statusPill(job.status)}</td>
-        <td class="mono" style="color:var(--faint);font-size:10px">${job.status === 'completed' ? fmtBytes(job.outputSize) : job.status === 'running' ? Math.round(job.progress) + '%' : '—'}</td>
+        <td class="mono" style="color:var(--muted);font-size:10px">${job.status === 'completed' ? fmtBytes(job.outputSize) : job.status === 'running' ? Math.round(job.progress) + '%' : '—'}</td>
         <td><div class="job-row-actions">
-          ${job.status === 'completed' ? `<a class="icon-btn" href="${attr(job.downloadUrl)}" title="下载">${icon('download')}</a>` : `<button class="icon-btn" data-action="open-job" data-id="${attr(job.id)}" title="详情">${icon('arrowRight')}</button>`}
+          ${job.status === 'completed' ? `<a class="icon-btn" href="${attr(job.downloadUrl)}" title="下载输出" aria-label="下载输出">${icon('download')}</a>` : `<button class="icon-btn" data-action="open-job" data-id="${attr(job.id)}" title="查看任务详情" aria-label="查看任务详情">${icon('arrowRight')}</button>`}
         </div></td>
       </tr>`).join('');
 
     return `
-      ${pageHead('Overview', '工作台', '今天想让素材变成什么样子？转换、剪辑、检查，全部在本机完成。', `
+      ${pageHead('', '工作台', '转换、剪辑、检查，一个工作台就够了。', `
         <button class="btn" type="button" data-action="open-output">${icon('folderOpen')}输出目录</button>
-        <button class="btn btn-primary" type="button" data-action="pick-files">${icon('plus')}导入素材</button>
-      `).replace('class="page-title"', 'class="page-title" style="max-width:780px"')}
-
-      <section class="hero">
-        <div class="hero-copy">
-          <span class="hero-badge"><span class="status-dot"></span>本地原生引擎 · 文件不离开设备</span>
-          <h1>让每一帧素材，<br><span class="gradient">都按你的想法呈现。</span></h1>
-          <p class="hero-desc">一个为自己准备的可视化 FFmpeg 工作台。无需记参数，实时预览命令，批量转换和精确剪辑都在浏览器里完成。</p>
-          <div class="hero-actions">
-            <button class="btn btn-primary btn-lg" type="button" data-action="pick-files">${icon('upload')}导入一个文件</button>
-            <button class="btn btn-lg" type="button" data-action="start-workflow">${icon('swap')}开始转换</button>
+      `)}
+      <section class="home-start">
+        <div class="home-start-copy">
+          <span class="home-kicker"><span class="status-dot ${available ? (active.length ? 'is-busy' : '') : 'is-offline'}"></span>本地引擎${available ? '已就绪' : '未就绪'} · 文件不会离开这台电脑</span>
+          <h2>把素材变成<br>你需要的格式。</h2>
+          <p class="home-desc">拖入视频、音频或图片，选好输出格式就能开始。剪辑、调色、批量处理，也都在本机完成。</p>
+          <div class="home-actions">
+            <button class="btn btn-primary btn-lg" type="button" data-action="pick-files">${icon('upload')}导入素材</button>
+            <button class="btn btn-lg" type="button" data-action="start-workflow">${icon('swap')}查看格式转换</button>
           </div>
-          <div class="hero-meta">
-            <span>${icon('cpu')}FFmpeg ${esc(version)}</span>
-            <span>${icon('shield')}100% 本地处理</span>
-            <span>${icon('zap')}${system.capabilities?.hardware?.nvidia || system.capabilities?.hardware?.intel || system.capabilities?.hardware?.amd ? '硬件加速可用' : 'CPU 编码就绪'}</span>
-          </div>
+          <ul class="home-points">
+            <li>${icon('shield')}100% 本地处理</li>
+            <li>${icon('cpu')}FFmpeg ${esc(version)}</li>
+            <li>${icon('zap')}${hardwareLabel}</li>
+          </ul>
         </div>
-        <div class="hero-visual">
-          <div class="device">
-            <div class="device-bar"><i></i><i></i><i></i><span>FFMPEG_STUDIO / LIVE</span></div>
-            <div class="device-body">
-              <div class="device-screen">
-                ${latestMedia ? `<img src="${attr(latestMedia.thumbUrl)}" alt="">` : `<div class="film-lines">${icon('film')}</div>`}
-                <div class="device-play">${icon('play')}</div>
-                <div class="device-caption">
-                  <div><strong>${esc(heroName).slice(0, 44)}</strong><small>${esc(heroSub)}</small></div>
-                  <span class="badge badge-accent">${running ? 'RUNNING' : 'READY'}</span>
-                </div>
-              </div>
-              <div class="device-timeline">
-                <div class="device-wave">${wave}</div>
-                <div class="device-labels"><span>00:00</span><span>${running ? fmtDuration(running.duration) : latestMedia ? fmtDuration(latestMedia.summary?.duration || 0) : '--:--'}</span></div>
-              </div>
-              <div class="device-progress">
-                <div class="device-progress-top"><span>${running ? '正在编码' : '工作台就绪'}</span><strong>${running ? Math.round(running.progress) + '%' : 'ONLINE'}</strong></div>
-                <div class="device-track"><span style="width:${running ? Math.max(2, running.progress) : 100}%"></span></div>
-              </div>
-            </div>
-            <div class="device-float">${icon('checkCircle')} H.264 · CRF ${state.convert.crf}</div>
-            <div class="device-float-b">实时速度 <span>${running?.speed ? running.speed.toFixed(2) + '×' : '—'}</span></div>
-          </div>
-        </div>
+        <button class="home-drop" type="button" data-action="pick-files" aria-label="拖入或点击选择文件">
+          <span class="home-drop-icon">${icon('upload')}</span>
+          <strong>把文件拖到这里</strong>
+          <span>或点击选择文件</span>
+          <em>视频 · 音频 · 图片 · 支持多选</em>
+        </button>
       </section>
 
       <div class="stats-grid" id="dash-stats">
         ${statCard('已完成任务', completed.length, 'checkCircle', `累计输出 ${fmtBytes(totalOutput)}`, 'accent')}
-        ${statCard('正在处理', active.length, 'gauge', active.length ? '任务正在后台运行' : '队列空闲，随时开始', active.length ? 'amber' : '')}
+        ${statCard('队列中', active.length, 'gauge', active.length ? '任务正在后台运行' : '队列空闲，随时开始', active.length ? 'amber' : '')}
         ${statCard('素材库', state.media.length, 'layers', `本地占用 ${fmtBytes(state.media.reduce((s, m) => s + (m.size || 0), 0))}`, '')}
         ${statCard('可用空间', fmtBytes(free, 0).replace(' ', '<small> ') + '</small>', 'hardDrive', '输出目录所在磁盘', '')}
       </div>
 
-      <div class="dash-grid">
-        <div class="dash-col">
-          <section class="panel">
-            <div class="panel-head"><h2>${icon('sparkles')}快捷开始</h2><span class="section-note">选择一个常用工作流</span></div>
-            <div class="panel-body">
-              <div class="quick-grid">
-                <button class="quick-card" type="button" data-action="quick-preset" data-preset="mp4">
-                  <span class="quick-icon">${icon('film')}</span>
-                  <div><h3>MP4 · H.264</h3><p>兼容性最好的通用格式</p></div>
-                  <span class="quick-arrow">${icon('arrowRight')}</span>
-                </button>
-                <button class="quick-card" type="button" data-action="quick-preset" data-preset="hevc">
-                  <span class="quick-icon">${icon('zap')}</span>
-                  <div><h3>HEVC · 高压缩</h3><p>更小体积，保留高画质</p></div>
-                  <span class="quick-arrow">${icon('arrowRight')}</span>
-                </button>
-                <button class="quick-card" type="button" data-action="quick-preset" data-preset="mp3">
-                  <span class="quick-icon">${icon('music')}</span>
-                  <div><h3>提取音轨</h3><p>从视频中导出 MP3 音频</p></div>
-                  <span class="quick-arrow">${icon('arrowRight')}</span>
-                </button>
-                <button class="quick-card" type="button" data-action="quick-preset" data-preset="gif">
-                  <span class="quick-icon">${icon('image')}</span>
-                  <div><h3>视频转 GIF</h3><p>制作可分享的循环动图</p></div>
-                  <span class="quick-arrow">${icon('arrowRight')}</span>
-                </button>
-              </div>
-            </div>
-          </section>
+      <section class="quick-section">
+        <div class="section-heading"><h2>常用工作流</h2><span>点一下，自动套用预设</span></div>
+        <div class="quick-grid">
+          <button class="quick-card" type="button" data-action="quick-preset" data-preset="mp4">
+            <span class="quick-icon">${icon('film')}</span>
+            <div><h3>MP4 · H.264</h3><p>兼容性最好的通用格式</p></div>
+            <span class="quick-arrow">${icon('arrowRight')}</span>
+          </button>
+          <button class="quick-card" type="button" data-action="quick-preset" data-preset="hevc">
+            <span class="quick-icon">${icon('zap')}</span>
+            <div><h3>HEVC · 高压缩</h3><p>更小体积，保留高画质</p></div>
+            <span class="quick-arrow">${icon('arrowRight')}</span>
+          </button>
+          <button class="quick-card" type="button" data-action="quick-preset" data-preset="mp3">
+            <span class="quick-icon">${icon('music')}</span>
+            <div><h3>提取音轨</h3><p>从视频中导出 MP3</p></div>
+            <span class="quick-arrow">${icon('arrowRight')}</span>
+          </button>
+          <button class="quick-card" type="button" data-action="quick-preset" data-preset="gif">
+            <span class="quick-icon">${icon('image')}</span>
+            <div><h3>视频转 GIF</h3><p>制作可分享的循环动图</p></div>
+            <span class="quick-arrow">${icon('arrowRight')}</span>
+          </button>
+        </div>
+      </section>
 
-          <section class="panel">
-            <div class="panel-head"><h2>${icon('clock')}最近任务</h2><a href="#/jobs">查看全部 ${icon('arrowRight')}</a></div>
-            <div class="panel-body" style="padding-top:10px">
-              ${jobs.length ? `
+      <div class="dash-grid">
+        <section class="panel">
+          <div class="panel-head"><h2>${icon('clock')}最近任务</h2><a href="#/jobs">查看全部 ${icon('arrowRight')}</a></div>
+          <div class="panel-body" style="padding-top:12px">
+            ${jobs.length ? `
+              <div style="overflow-x:auto">
                 <table class="job-table">
                   <thead><tr><th>任务</th><th>状态</th><th>输出</th><th></th></tr></thead>
                   <tbody>${recentRows}</tbody>
-                </table>` : `
-                <div class="empty-state" style="padding:30px 20px;border:0">
-                  <div class="empty-icon">${icon('list')}</div>
-                  <h3>还没有任务记录</h3>
-                  <p>导入一个视频，选择输出格式，你的第一个任务就会出现在这里。</p>
-                </div>`}
-            </div>
-          </section>
-        </div>
+                </table>
+              </div>` : `
+              <div class="empty-state" style="padding:30px 20px;border:0">
+                <div class="empty-icon">${icon('list')}</div>
+                <h3>还没有任务记录</h3>
+                <p>导入一个视频，选择输出格式，你的第一个任务就会出现在这里。</p>
+              </div>`}
+          </div>
+        </section>
 
         <div class="dash-col">
           <section class="panel">
-            <div class="panel-head"><h2>${icon('cpu')}引擎状态</h2><a href="#/system">详情 ${icon('arrowRight')}</a></div>
+            <div class="panel-head"><h2>${icon('cpu')}引擎状态</h2><a href="#/system">查看详情 ${icon('arrowRight')}</a></div>
             <div class="panel-body">
-              <div class="health-ring">
-                <div class="health-ring-visual">
-                  <svg viewBox="0 0 63 63"><circle class="ring-bg" cx="31.5" cy="31.5" r="26"/><circle class="ring-fg" cx="31.5" cy="31.5" r="26"/></svg>
-                  <span>${system.ffmpeg?.available ? 'OK' : '!'}</span>
+              <div class="engine-summary">
+                <div class="engine-summary-icon">${icon(available ? 'checkCircle' : 'alert')}</div>
+                <div class="engine-summary-copy">
+                  <strong>${available ? 'FFmpeg 运行正常' : 'FFmpeg 未就绪'}</strong>
+                  <span>${esc(system.ffmpeg?.version || '未检测到可执行文件')}</span>
                 </div>
-                <div>
-                  <div class="health-title">${system.ffmpeg?.available ? 'FFmpeg 引擎运行正常' : 'FFmpeg 未就绪'}</div>
-                  <div class="health-sub">${esc(system.ffmpeg?.version || '未检测到可执行文件')}<br>${system.capabilities?.encoders?.libx264 ? 'libx264 · AAC · VP9 可用' : '编码器状态未知'}</div>
-                </div>
+                <span class="badge ${available ? 'badge-accent' : 'badge-danger'}">${available ? '就绪' : '离线'}</span>
               </div>
               <div class="sys-list">
                 <div class="sys-row"><span class="sys-row-label">${icon('terminal')}版本</span><span class="sys-row-value">${esc(version)}</span></div>
-                <div class="sys-row"><span class="sys-row-label">${icon('gauge')}并发任务</span><span class="sys-row-value">${system.app?.concurrency || 1}</span></div>
-                <div class="sys-row"><span class="sys-row-label">${icon('zap')}硬件加速</span><span class="sys-row-value">${system.capabilities?.hardware?.nvidia ? 'NVIDIA NVENC' : system.capabilities?.hardware?.intel ? 'Intel QSV' : system.capabilities?.hardware?.amd ? 'AMD AMF' : 'CPU'}</span></div>
+                <div class="sys-row"><span class="sys-row-label">${icon('gauge')}任务并发</span><span class="sys-row-value">${system.app?.concurrency || 1}</span></div>
+                <div class="sys-row"><span class="sys-row-label">${icon('zap')}硬件编码</span><span class="sys-row-value">${esc(hardwareLabel)}</span></div>
                 <div class="sys-row"><span class="sys-row-label">${icon('disc')}工作目录</span><span class="sys-row-value" title="${attr(system.app?.dataDir)}">data/</span></div>
               </div>
             </div>
           </section>
 
           <section class="panel">
-            <div class="panel-head"><h2>${icon('target')}推荐下一步</h2></div>
+            <div class="panel-head"><h2>${icon('layers')}最近素材</h2>${state.media.length ? `<span class="section-note">${state.media.length} 个</span>` : ''}</div>
             <div class="panel-body">
               ${latestMedia ? `
                 <div class="media-card active" data-action="go-edit" style="margin-bottom:10px">
                   <div class="media-thumb"><img src="${attr(latestMedia.thumbUrl)}" alt=""><span class="thumb-fallback">${icon(kindIcon(latestMedia.kind))}</span><span class="thumb-duration">${fmtDuration(latestMedia.summary?.duration || 0)}</span></div>
                   <div class="media-info"><span class="media-name">${esc(latestMedia.name)}</span><div class="media-meta"><span>${fmtBytes(latestMedia.size)}</span><span>${esc(latestMedia.summary?.videoCodec || latestMedia.summary?.audioCodec || '')}</span></div></div>
-                  <span class="icon-btn">${icon('arrowRight')}</span>
+                  <span class="icon-btn" aria-hidden="true">${icon('arrowRight')}</span>
                 </div>
                 <div class="stack-10">
                   <button class="btn btn-block" type="button" data-action="go-edit">${icon('scissors')}打开剪辑工坊</button>
                   <button class="btn btn-block" type="button" data-action="go-inspect">${icon('scan')}查看媒体信息</button>
                 </div>` : `
-                <div class="empty-state" style="padding:24px 16px;border:0">
+                <div class="empty-state" style="padding:22px 14px;border:0">
                   <div class="empty-icon">${icon('upload')}</div>
                   <h3>从一段素材开始</h3>
                   <p>拖入视频或音频文件，剩下的交给 FFmpeg。</p>
@@ -721,14 +722,25 @@
   }
 
   function rangeField(label, bind, value, min, max, step, hint = '', suffix = '') {
+    const accessible = `${label}${hint ? ` · ${hint}` : ''}`;
     return `<div class="field field-full">
       <div class="slider-head"><span>${label}${hint ? ` · ${hint}` : ''}</span><output data-output-for="${bind}">${value}${suffix}</output></div>
-      <input class="range" type="range" min="${min}" max="${max}" step="${step}" value="${value}" data-bind="${bind}" data-suffix="${suffix}">
+      <input class="range" type="range" min="${min}" max="${max}" step="${step}" value="${value}" data-bind="${bind}" data-suffix="${suffix}" aria-label="${attr(accessible)}">
     </div>`;
   }
 
+  const TOGGLE_LABELS = {
+    'convert.stripMetadata': '移除元数据与章节',
+    'edit.crop.enabled': '裁剪画面',
+    'edit.scale.enabled': '缩放到指定尺寸',
+    'edit.denoise': '降噪',
+    'edit.sharpen': '锐化',
+    'edit.watermark.enabled': '文字水印'
+  };
+
   function toggleField(label, bind, checked, extra = '') {
-    return `<label class="switch"><input type="checkbox" data-bind="${bind}" ${checked ? 'checked' : ''} ${extra}><span class="switch-track"></span><span class="switch-label">${label}</span></label>`;
+    const accessible = label || TOGGLE_LABELS[bind] || bind;
+    return `<label class="switch" title="${attr(accessible)}"><input type="checkbox" data-bind="${bind}" aria-label="${attr(accessible)}" ${checked ? 'checked' : ''} ${extra}><span class="switch-track"></span><span class="switch-label">${label}</span></label>`;
   }
 
   function renderConvert() {
@@ -746,7 +758,7 @@
     const selectedCount = [...state.selectedMediaIds].filter((id) => state.media.some((m) => m.id === id)).length;
 
     const queue = state.media.length ? state.media.map((item) => `
-      <div class="queue-media ${item.id === state.activeMediaId ? 'active' : ''}" data-action="activate-media" data-id="${attr(item.id)}">
+      <div class="queue-media ${item.id === state.activeMediaId ? 'active' : ''}" data-action="activate-media" data-id="${attr(item.id)}" role="button" tabindex="0">
         <input class="media-check" type="checkbox" data-select-media="${attr(item.id)}" ${state.selectedMediaIds.has(item.id) ? 'checked' : ''} aria-label="选择 ${attr(item.name)}">
         <div class="media-thumb">
           <img src="${attr(item.thumbUrl)}" alt="" loading="lazy">
@@ -763,8 +775,8 @@
           </div>
         </div>
         <div class="media-actions">
-          <button class="icon-btn" type="button" title="查看信息" data-action="inspect-media" data-id="${attr(item.id)}">${icon('scan')}</button>
-          <button class="icon-btn danger" type="button" title="移除" data-action="remove-media" data-id="${attr(item.id)}">${icon('trash')}</button>
+          <button class="icon-btn" type="button" title="查看信息" aria-label="查看素材信息" data-action="inspect-media" data-id="${attr(item.id)}">${icon('scan')}</button>
+          <button class="icon-btn danger" type="button" title="移除" aria-label="从工作区移除素材" data-action="remove-media" data-id="${attr(item.id)}">${icon('trash')}</button>
         </div>
       </div>`).join('') : `
       <div class="empty-state queue-empty">
@@ -777,7 +789,6 @@
     return `
       ${pageHead('Convert', '格式转换', '保留画面细节，精确控制编码参数。批量任务会自动排队处理。', `
         <button class="btn" type="button" data-action="open-output">${icon('folderOpen')}输出目录</button>
-        <button class="btn btn-primary" type="button" data-action="pick-files">${icon('plus')}导入素材</button>
       `)}
       <div class="convert-layout">
         <section class="panel queue-panel">
@@ -790,9 +801,9 @@
             </div>
           </div>
           <div class="queue-body">
-            <div class="queue-drop" data-action="pick-files">
+            <button class="queue-drop" type="button" data-action="pick-files" aria-label="选择文件导入">
               ${icon('upload')}<strong>拖入文件或点击导入</strong><span class="grow">MP4 · MOV · MKV · MP3 · WAV · 图片</span>
-            </div>
+            </button>
             <div class="queue-media-list">${queue}</div>
           </div>
         </section>
@@ -952,7 +963,7 @@
   function renderEdit() {
     const media = activeMedia();
     if (!media) {
-      return `${pageHead('Edit', '剪辑工坊', '裁切、变速、调色、加水印，用一个时间轴完成轻量后期。', `<button class="btn" type="button" data-action="open-output">${icon('folderOpen')}输出目录</button><button class="btn btn-primary" type="button" data-action="pick-files">${icon('plus')}导入素材</button>`)}
+      return `${pageHead('Edit', '剪辑工坊', '裁切、变速、调色、加水印，用一个时间轴完成轻量后期。', `<button class="btn" type="button" data-action="open-output">${icon('folderOpen')}输出目录</button>`)}
         <section class="panel"><div class="empty-state" style="padding:80px 24px;border:0">
           <div class="empty-icon">${icon('scissors')}</div>
           <h3>先导入一段素材</h3>
@@ -968,6 +979,9 @@
     }
     if (isImage && !['jpg', 'png', 'webp'].includes(state.edit.format)) {
       state.edit.format = 'jpg';
+    }
+    if (!isAudio && !isImage && !['mp4', 'mkv', 'webm', 'mov', 'gif'].includes(state.edit.format)) {
+      state.edit.format = 'mp4';
     }
     const duration = Number(media.summary?.duration || 0);
     const { start, end } = normalizeEditRange(media);
@@ -992,7 +1006,6 @@
     return `
       ${pageHead('Edit', '剪辑工坊', '组合时间裁剪、画面变换、色彩和声音处理。调整参数时，下方命令会同步更新。', `
         <button class="btn" type="button" data-action="open-output">${icon('folderOpen')}输出目录</button>
-        <button class="btn btn-primary" type="button" data-action="pick-files">${icon('plus')}导入素材</button>
       `)}
       <div class="edit-layout">
         <section class="panel preview-panel">
@@ -1079,11 +1092,11 @@
               <div class="field-label-row"><span class="field-label">旋转与翻转</span></div>
               <div class="row-between">
                 <div class="rotate-buttons">
-                  ${['0', '90', '180', '270'].map((deg) => `<button class="rotate-btn ${state.edit.rotate === deg ? 'active' : ''}" type="button" title="旋转 ${deg}°" data-action="set-rotate" data-deg="${deg}">${icon(deg === '270' ? 'rotateLeft' : 'rotateRight')}<span style="position:absolute;font-size:0">${deg}</span></button>`).join('')}
+                  ${['0', '90', '180', '270'].map((deg) => `<button class="rotate-btn ${state.edit.rotate === deg ? 'active' : ''}" type="button" title="旋转 ${deg}°" aria-label="旋转 ${deg}°" aria-pressed="${state.edit.rotate === deg}" data-action="set-rotate" data-deg="${deg}">${icon(deg === '270' ? 'rotateLeft' : 'rotateRight')}<span style="position:absolute;font-size:0">${deg}</span></button>`).join('')}
                 </div>
                 <div class="rotate-buttons">
-                  <button class="rotate-btn ${state.edit.flipHorizontal ? 'active' : ''}" type="button" title="水平翻转" data-action="toggle-flip" data-dir="h">${icon('flipH')}</button>
-                  <button class="rotate-btn ${state.edit.flipVertical ? 'active' : ''}" type="button" title="垂直翻转" data-action="toggle-flip" data-dir="v">${icon('flipV')}</button>
+                  <button class="rotate-btn ${state.edit.flipHorizontal ? 'active' : ''}" type="button" title="水平翻转" aria-label="水平翻转" aria-pressed="${state.edit.flipHorizontal}" data-action="toggle-flip" data-dir="h">${icon('flipH')}</button>
+                  <button class="rotate-btn ${state.edit.flipVertical ? 'active' : ''}" type="button" title="垂直翻转" aria-label="垂直翻转" aria-pressed="${state.edit.flipVertical}" data-action="toggle-flip" data-dir="v">${icon('flipV')}</button>
                 </div>
               </div>
             </div>
@@ -1181,7 +1194,6 @@
     const tags = Object.entries(probe.format?.tags || {}).slice(0, 8);
     return `
       ${pageHead('Inspect', '媒体信息', '由 ffprobe 直接读取容器与所有流。可以复制原始 JSON，或带着这个文件继续转换和剪辑。', `
-        <button class="btn" type="button" data-action="pick-files">${icon('plus')}导入素材</button>
         <button class="btn btn-primary" type="button" data-action="start-workflow">${icon('swap')}用此文件转换</button>
       `)}
       <div class="inspect-layout">
@@ -1319,7 +1331,7 @@
     const kind = mediaKindForJob(job);
     const isActive = ['running', 'queued'].includes(job.status);
     const progress = Math.max(0, Math.min(100, Number(job.progress) || 0));
-    return `<div class="job-item" data-action="open-job" data-id="${attr(job.id)}" title="${attr(job.error || job.commandText)}">
+    return `<div class="job-item" data-action="open-job" data-id="${attr(job.id)}" role="button" tabindex="0" title="${attr(job.error || job.commandText)}">
       <div class="job-item-name">
         <span class="job-file-icon">${icon(kindIcon(kind))}</span>
         <div class="job-name">${esc(job.outputName || job.inputName)}<small>${esc(job.inputName)} · ${job.operation === 'edit' ? '剪辑导出' : '格式转换'}</small></div>
@@ -1332,17 +1344,18 @@
       <div class="job-cell job-size">${job.status === 'completed' ? fmtBytes(job.outputSize) : fmtBytes(job.outputSize || 0)}<small>${job.status === 'running' && job.speed ? job.speed.toFixed(2) + '×' : '输出体积'}</small></div>
       <div class="job-cell job-created">${fmtDate(job.createdAt)}<small>${timeAgo(job.createdAt)}</small></div>
       <div class="job-actions">
-        ${job.status === 'completed' ? `<a class="icon-btn" href="${attr(job.downloadUrl)}" title="下载输出" data-no-row>${icon('download')}</a>` : ''}
-        ${job.status === 'running' || job.status === 'queued' ? `<button class="icon-btn danger" type="button" data-action="cancel-job" data-id="${attr(job.id)}" title="取消任务">${icon('x')}</button>` : ''}
-        <button class="icon-btn" type="button" data-action="open-job" data-id="${attr(job.id)}" title="查看详情">${icon('arrowRight')}</button>
+        ${job.status === 'completed' ? `<a class="icon-btn" href="${attr(job.downloadUrl)}" title="下载输出" aria-label="下载输出" data-no-row>${icon('download')}</a>` : ''}
+        ${job.status === 'running' || job.status === 'queued' ? `<button class="icon-btn danger" type="button" data-action="cancel-job" data-id="${attr(job.id)}" title="取消任务" aria-label="取消任务">${icon('x')}</button>` : ''}
+        <button class="icon-btn" type="button" data-action="open-job" data-id="${attr(job.id)}" title="查看详情" aria-label="查看任务详情">${icon('arrowRight')}</button>
       </div>
     </div>`;
   }
 
-  async function openJobModal(id) {
+  async function openJobModal(id, trigger = null) {
     let job = state.jobs.find((item) => item.id === id);
     if (!job) return;
     state.jobDetailId = id;
+    state.modalReturnFocus = trigger || document.activeElement;
     try {
       const data = await api(`/api/jobs/${encodeURIComponent(id)}`);
       if (data?.job) {
@@ -1359,6 +1372,7 @@
     root.innerHTML = renderJobModal(job);
     hydrateIcons(root);
     document.body.style.overflow = 'hidden';
+    $('.modal-close', root)?.focus();
   }
 
   function closeModal() {
@@ -1368,6 +1382,9 @@
     root.innerHTML = '';
     state.jobDetailId = null;
     document.body.style.overflow = '';
+    const returnFocus = state.modalReturnFocus;
+    state.modalReturnFocus = null;
+    if (returnFocus && returnFocus.isConnected && typeof returnFocus.focus === 'function') returnFocus.focus();
   }
 
   function renderJobModal(job) {
@@ -1440,8 +1457,8 @@
       `)}
       <section class="system-hero">
         <div class="system-hero-copy">
-          <div class="page-eyebrow" style="margin-bottom:5px">Local native engine</div>
-          <div class="system-version"><h1>FFmpeg ${esc(version)}</h1><span class="badge badge-accent">${ffmpeg.available ? 'ONLINE' : 'OFFLINE'}</span></div>
+          <div class="page-eyebrow" style="margin-bottom:5px">本地原生引擎</div>
+          <div class="system-version"><h1>FFmpeg ${esc(version)}</h1><span class="badge ${ffmpeg.available ? 'badge-accent' : 'badge-danger'}">${ffmpeg.available ? '就绪' : '未就绪'}</span></div>
           <p class="system-desc">当前内置 <strong style="color:var(--text-soft)">9.1</strong>，2026-11-20 发布。essentials build 包含 H.264 / H.265 / AV1 / VP9 编码器与常用音频编码器。</p>
           <div class="system-meta">
             <span class="chip"><i></i>${ffmpeg.available ? '可执行' : '不可执行'}</span>
@@ -1511,7 +1528,7 @@
         </section>
 
         <section class="panel">
-          <div class="panel-head"><h2>${icon('info')}关于与许可</h2><span class="badge">v${esc(system.app?.version || '1.0.1')}</span></div>
+          <div class="panel-head"><h2>${icon('info')}关于与许可</h2><span class="badge">v${esc(system.app?.version || '1.1.0')}</span></div>
           <div class="panel-body">
             <p class="text-10 muted" style="line-height:1.75;margin-bottom:13px">FFmpeg Studio 是一个本地优先的可视化界面。UI/交互设计参考了开源项目 <strong>dinoosauro/ffmpeg-web</strong>（MIT），并针对原生 FFmpeg 9 与 Windows 本地文件工作流重新实现。</p>
             <div class="about-links">
@@ -1663,7 +1680,7 @@
           break;
         }
         case 'open-job':
-          openJobModal(el.dataset.id);
+          openJobModal(el.dataset.id, el);
           break;
         case 'close-modal':
           closeModal();
@@ -1793,6 +1810,11 @@
         body: JSON.stringify({ mediaIds, operation: 'convert', settings: state.convert })
       });
       toast('已加入任务队列', `${result.jobs.length} 个转换任务开始排队`, 'success');
+      if (result.skipped?.length) {
+        const names = result.skipped.slice(0, 3).map((item) => item.inputName).join('、');
+        const more = result.skipped.length > 3 ? ` 等 ${result.skipped.length} 个文件` : '';
+        toast('部分素材已跳过', `${names}${more}：${result.skipped[0].reason}`, 'info', 7000);
+      }
       await refreshJobs(false);
       navigate('jobs');
     } finally {
@@ -1887,6 +1909,12 @@
   function applyJobs(jobs, notify = false) {
     let transitioned = false;
     let terminalEvent = null;
+    const jobsSnapshotChanged = state.jobs.length !== jobs.length || jobs.some((job, index) => {
+      const previous = state.jobs[index];
+      return !previous || previous.id !== job.id || previous.status !== job.status || previous.progress !== job.progress
+        || previous.outputSize !== job.outputSize || previous.speed !== job.speed || previous.eta !== job.eta
+        || previous.finishedAt !== job.finishedAt || previous.error !== job.error || previous.outputName !== job.outputName;
+    });
     for (const job of jobs) {
       const previous = state.knownStatuses.get(job.id);
       if (previous && previous !== job.status) {
@@ -1898,7 +1926,7 @@
     state.jobs = jobs;
     updateEngineUI();
     updateNavCounts();
-    if (state.route === 'jobs') updateJobsLive();
+    if (state.route === 'jobs' && jobsSnapshotChanged) updateJobsLive();
     if (state.jobDetailId) updateOpenJobModal();
     if (terminalEvent && notify) {
       const { job } = terminalEvent;
@@ -2269,6 +2297,10 @@
     $('#menu-btn')?.addEventListener('click', openSidebar);
     $('#sidebar-scrim')?.addEventListener('click', closeSidebar);
     $('#system-pill')?.addEventListener('click', () => navigate('system'));
+    $('#theme-toggle')?.addEventListener('click', () => {
+      const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+      applyTheme(next, true);
+    });
 
     window.addEventListener('hashchange', () => {
       state.route = routeFromHash();
@@ -2277,8 +2309,34 @@
     });
 
     document.addEventListener('keydown', (event) => {
+      const modalRoot = $('#modal-root');
+      const modal = modalRoot && !modalRoot.hidden ? $('.modal', modalRoot) : null;
+      if (modal && event.key === 'Tab') {
+        const focusables = $$('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])', modal)
+          .filter((el) => !el.hidden && el.offsetParent !== null);
+        if (focusables.length) {
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          if (event.shiftKey && (document.activeElement === first || !modal.contains(document.activeElement))) {
+            event.preventDefault();
+            last.focus();
+          } else if (!event.shiftKey && (document.activeElement === last || !modal.contains(document.activeElement))) {
+            event.preventDefault();
+            first.focus();
+          }
+        }
+        return;
+      }
+      if ((event.key === 'Enter' || event.key === ' ') && event.target instanceof Element) {
+        const roleButton = event.target.closest('[role="button"][data-action]');
+        if (roleButton && !event.target.closest('a, button, input, select, textarea')) {
+          event.preventDefault();
+          roleButton.click();
+          return;
+        }
+      }
       if (event.key === 'Escape') {
-        if (!$('#modal-root')?.hidden) closeModal();
+        if (modal) closeModal();
         else closeSidebar();
       }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'o') {
@@ -2331,6 +2389,7 @@
   }
 
   async function boot() {
+    applyTheme(savedTheme());
     hydrateIcons(document);
     bindEvents();
     state.route = routeFromHash();

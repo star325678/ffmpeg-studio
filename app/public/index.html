@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#080a0d">
+  <meta name="theme-color" id="theme-color" content="#f6f4ef">
   <meta name="description" content="FFmpeg Studio - 本地原生 FFmpeg 可视化工作台，支持转换、剪辑、检查与批量任务。">
   <title>FFmpeg Studio · 本地视频工作台</title>
   <link rel="icon" href="/logo.svg" type="image/svg+xml">
@@ -43,7 +43,7 @@
         <a href="#/convert" class="nav-item" data-route="convert">
           <span class="nav-icon" data-icon="swap"></span>
           <span>格式转换</span>
-          <span class="nav-badge" id="nav-convert-badge">0</span>
+          <span class="nav-badge" id="nav-convert-badge" hidden>0</span>
         </a>
         <a href="#/edit" class="nav-item" data-route="edit">
           <span class="nav-icon" data-icon="scissors"></span>
@@ -102,7 +102,10 @@
             <span class="system-pill-sep"></span>
             <span class="mono" id="top-ffmpeg-version">—</span>
           </button>
-          <button class="btn btn-primary btn-upload" type="button" data-action="pick-files">
+          <button class="icon-btn theme-btn" type="button" id="theme-toggle" aria-label="切换到深色模式" title="切换到深色模式">
+            <span data-icon="moon"></span>
+          </button>
+          <button class="btn btn-primary btn-upload" type="button" data-action="pick-files" aria-label="导入素材">
             <span data-icon="upload"></span>
             <span>导入素材</span>
           </button>

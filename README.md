@@ -1,6 +1,6 @@
 # FFmpeg Studio
 
-**本地原生 FFmpeg 可视化工作台** · Windows 10/11 x64 · v1.0.1
+**本地原生 FFmpeg 可视化工作台** · Windows 10/11 x64 · v1.1.0
 
 把视频、音频和图片拖进浏览器，就能完成格式转换、剪辑、裁剪、变速、调色、加水印、GIF 制作和媒体信息检查。所有处理都由本机 FFmpeg 9.1 完成，文件不会上传到任何服务器。
 
@@ -26,19 +26,19 @@
 
 | 文件 | 说明 |
 | --- | --- |
-| `FFmpegStudio-1.0.1-win64.zip` | 完整目录版，含 Node.js 与 FFmpeg，解压即用 |
-| `FFmpegStudio-1.0.1-win64.zip.sha256` | 目录版 ZIP 的 SHA-256 校验值 |
-| `FFmpegStudio-Portable-1.0.1.exe` | 单文件便携版，双击启动，首次运行自动解压 |
-| `FFmpegStudio-Portable-1.0.1.exe.sha256` | 单文件 EXE 的 SHA-256 校验值 |
+| `FFmpegStudio-1.1.0-win64.zip` | 完整目录版，含 Node.js 与 FFmpeg，解压即用 |
+| `FFmpegStudio-1.1.0-win64.zip.sha256` | 目录版 ZIP 的 SHA-256 校验值 |
+| `FFmpegStudio-Portable-1.1.0.exe` | 单文件便携版，双击启动，首次运行自动解压 |
+| `FFmpegStudio-Portable-1.1.0.exe.sha256` | 单文件 EXE 的 SHA-256 校验值 |
 | `ffmpeg-9.1-source.tar.gz` | 从 git tag `n9.1` 生成的 FFmpeg 源码快照（GPLv3 合规） |
 
 校验下载：
 
 ```powershell
-Get-FileHash .\FFmpegStudio-1.0.1-win64.zip -Algorithm SHA256
+Get-FileHash .\FFmpegStudio-1.1.0-win64.zip -Algorithm SHA256
 ```
 
-应得到与 Release 中 `FFmpegStudio-1.0.1-win64.zip.sha256` 文件一致的 SHA-256。
+应得到与 Release 中 `FFmpegStudio-1.1.0-win64.zip.sha256` 文件一致的 SHA-256。
 
 然后：
 
@@ -51,10 +51,10 @@ Get-FileHash .\FFmpegStudio-1.0.1-win64.zip -Algorithm SHA256
 
 ### 单文件版（可选）
 
-不想解压目录时，下载 **`FFmpegStudio-Portable-1.0.1.exe`**，双击即可：
+不想解压目录时，下载 **`FFmpegStudio-Portable-1.1.0.exe`**，双击即可：
 
 1. 首次启动会显示“正在解压内置组件”，约 5–10 秒。
-2. 程序解压到 `%LOCALAPPDATA%\FFmpegStudio\app-1.0.1`，数据保存在 `%LOCALAPPDATA%\FFmpegStudio\data`。
+2. 程序解压到 `%LOCALAPPDATA%\FFmpegStudio\app-1.1.0`，数据保存在 `%LOCALAPPDATA%\FFmpegStudio\data`。
 3. 启动后浏览器自动打开，右下角出现托盘图标。
 4. 关闭浏览器不会退出程序；请右键托盘图标选择“退出 FFmpeg Studio”。
 
@@ -70,6 +70,12 @@ Get-FileHash .\FFmpegStudio-1.0.1-win64.zip -Algorithm SHA256
 ---
 
 ## 功能
+
+### 界面与体验
+- 默认暖白浅色界面，可在右上角切换深色，并记住选择
+- 工作台突出导入区、常用预设、最近任务和引擎状态，常用操作更少绕路
+- 桌面与窄屏自适应；390 px 宽度下页面无横向溢出
+- 图标按钮带有可读名称，任务列表、素材卡片支持键盘操作，弹窗会圈定并归还焦点
 
 ### 格式转换
 - 视频：MP4 / MKV / WebM / MOV / GIF
@@ -175,10 +181,10 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 输出：
 
 ```text
-dist\FFmpegStudio-1.0.1-win64.zip
-dist\FFmpegStudio-1.0.1-win64.zip.sha256
-dist\FFmpegStudio-Portable-1.0.1.exe
-dist\FFmpegStudio-Portable-1.0.1.exe.sha256
+dist\FFmpegStudio-1.1.0-win64.zip
+dist\FFmpegStudio-1.1.0-win64.zip.sha256
+dist\FFmpegStudio-Portable-1.1.0.exe
+dist\FFmpegStudio-Portable-1.1.0.exe.sha256
 ```
 
 构建单文件版：
@@ -278,14 +284,14 @@ ffmpeg-studio/
 
 ## 测试与验证
 
-本版本在 Windows 11（26100）x64 上完成：
+1.1.0 在 Windows 11 x64 上完成：
 
-- 22 项 API 集成检查（9.0.2 基线，2026-10-26）：上传、探测、缩略图、HTTP Range、格式校验、M4A/MP3/WEBM/GIF/WEBP 转换、剪辑、命令预览、下载、取消、自检、404、路径穿越拦截。
-- 浏览器端到端检查：文件上传、参数绑定、任务提交、下载、日志、中文水印、媒体信息、自检、移动端布局、实时进度和 UI 取消。
-- 2026-11-25 在 FFmpeg 9.1 上重新执行：健康检查、系统信息、三种媒体上传、MP4/M4A/WEBP 转换、ffprobe 复核、自检、发布 ZIP 全新目录解压运行。
-- 所有输出均用 ffprobe 复核容器、编码、分辨率、时长和流结构。
+- API：上传演示 MP4 / MP3 / 无声 MP4；批量转 MP3 时返回 `skipped` 并明确标记无音轨素材；MP3、720p WebM 转换完成；1.5× 变速 + 文字水印剪辑导出完成并经 ffprobe 复核时长。
+- 浏览器：默认浅色、深色切换持久化；弹窗焦点圈定与焦点归还；任务行支持键盘 Enter 打开；在 390 px 宽的六条主路由上无横向溢出，1280×800 桌面截图通过检查。
+- 发布包：ZIP 在全新目录解压后用内置 Node 启动，`smoke-test.ps1` 的 health、首页、自检全部通过，并上传演示 MP4 转为 WebM。
+- 便携版：清空版本缓存后首次启动约 7 秒，第二次约 0.32 秒复用实例；应用 1.1.0、FFmpeg 9.1，自检通过。
 
-测试方法和结果见 [docs/TESTING.md](docs/TESTING.md)。
+完整环境、数据和已知边界见 [docs/TESTING.md](docs/TESTING.md)。
 
 ---
 
@@ -364,4 +370,4 @@ ffmpeg/bin/ffprobe.exe
 
 FFmpeg Studio is a local-first, native FFmpeg GUI for Windows x64. It runs a zero-dependency Node.js server on `127.0.0.1` and opens a browser UI; media never leaves the machine.
 
-Download the release ZIP, extract it, and run `Start.bat`. Or use the single-file `FFmpegStudio-Portable-1.0.1.exe`. No Node.js, FFmpeg, or browser extension installation is required. See [README.en.md](README.en.md) for the English guide, or [Releases](../../releases/latest) for the latest build.
+Download the release ZIP, extract it, and run `Start.bat`. Or use the single-file `FFmpegStudio-Portable-1.1.0.exe`. No Node.js, FFmpeg, or browser extension installation is required. See [README.en.md](README.en.md) for the English guide, or [Releases](../../releases/latest) for the latest build.

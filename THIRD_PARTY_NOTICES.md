@@ -1,6 +1,6 @@
 # Third-party notices
 
-FFmpeg Studio v1.0.1 includes and/or derives from the following third-party works.
+FFmpeg Studio v1.1.0 includes and/or derives from the following third-party works.
 Each component remains under its own license.
 
 ---

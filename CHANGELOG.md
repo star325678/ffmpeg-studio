@@ -4,6 +4,43 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - 2026-12-25
+
+### Added
+
+- Redesigned the interface around a warm, light-first visual system, with a
+  restrained dark theme that can be toggled from the top bar and is remembered
+  between sessions.
+- New task-first dashboard: a clear import target, four common workflow
+  presets, compact engine status, recent media, and recent jobs.
+- Responsive layouts for the dashboard, conversion, editor, jobs, and media
+  details down to a 390 px viewport.
+- Accessible names for icon-only controls, keyboard activation for clickable
+  rows/cards, and a focus trap that returns focus when the job dialog closes.
+- The jobs API now reports inputs skipped by a batch (for example, a video with
+  no audio track exported to MP3) so the UI can explain what happened.
+
+### Changed
+
+- Replaced the neon dark/hero-mockup styling with calmer typography, clearer
+  action hierarchy, lighter cards, and less decorative chrome.
+- Page headers no longer repeat the primary import button already available in
+  the top bar; the empty media badge is hidden.
+- Editing format cards and the settings panel are denser and easier to scan,
+  with the command preview kept separate from form controls.
+- Background job polling only redraws an unchanged jobs list when its data
+  actually changes.
+
+### Fixed
+
+- Switching the editor from an audio/image file back to a video now resets the
+  output format from M4A/JPG to MP4 instead of silently exporting audio/image
+  by default.
+- Fixed focus being lost on the jobs page when the dialog closed or when the
+  idle list was rebuilt by polling.
+- Partial batch exports no longer silently disappear: skipped files and their
+  reasons are returned in `skipped` and shown as a toast.
+
 ## [1.0.1] - 2026-11-25
 
 ### Added
@@ -57,5 +94,6 @@ All notable changes to this project are documented here. The format follows
 - Upload extension allowlist, filename sanitization, path traversal checks,
   and a restrictive Content Security Policy.
 
+[1.1.0]: ../../releases/tag/v1.1.0
 [1.0.1]: ../../releases/tag/v1.0.1
 [1.0.0]: ../../releases/tag/v1.0.0
